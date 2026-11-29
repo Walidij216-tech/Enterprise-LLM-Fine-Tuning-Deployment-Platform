@@ -15,40 +15,41 @@ class LoRAConfig:
     """
 
     def __init__(self):
-        # LoRA hyperparameters
-        self.r = int(os.getenv("LORA_R"))
 
-        self.alpha = int(os.getenv("LORA_ALPHA"))
+     # LoRA hyperparameters
+     self.r = int(os.getenv("LORA_R", "64"))
+     self.alpha = int(os.getenv("LORA_ALPHA", "128"))
+     self.dropout = float(os.getenv("LORA_DROPOUT", "0.0"))
 
-        self.dropout = float(os.getenv("LORA_DROPOUT"))
+     # Target modules
+     target_modules = os.getenv(
+        "LORA_TARGET_MODULES",
+        "q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj"
+    )
 
-        # Target modules
-        target_modules = os.getenv(
-            "LORA_TARGET_MODULES",
-        )
+     self.target_modules = [
+        module.strip()
+        for module in target_modules.split(",")
+        if module.strip()
+    ]
 
-        self.target_modules = [
-            module.strip()
-            for module in target_modules.split(",")
-            if module.strip()
-        ]
+     # Gradient checkpointing
+     self.gradient_checkpointing = os.getenv(
+        "USE_GRADIENT_CHECKPOINTING",
+        "unsloth"
+    )
 
-        # Gradient checkpointing
-        self.gradient_checkpointing = os.getenv(
-            "USE_GRADIENT_CHECKPOINTING"
-        )
+     # Reproducibility
+     self.random_state = int(
+        os.getenv("LORA_RANDOM_STATE", "3407")
+    )
 
-        # Reproducibility
-        self.random_state = int(
-            os.getenv("LORA_RANDOM_STATE")
-        )
+     # Optional LoRA variants
+     self.use_rslora = (
+        os.getenv("USE_RSLORA", "false").strip().lower() == "true"
+    )
 
-        # Optional LoRA variants
-        self.use_rslora = (
-            os.getenv("USE_RSLORA", "false").lower() == "true"
-        )
-
-        self.loftq_config = None
+     self.loftq_config = None
 
     def display_config(self) -> None:
         """

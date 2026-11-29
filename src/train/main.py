@@ -6,20 +6,17 @@ import json
 from pathlib import Path
 from dotenv import load_dotenv
 
+# Load environment variables BEFORE project imports
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(PROJECT_ROOT / ".env", override=False)
+
+# Project imports
 from src.data.loader import DatasetLoader
 from src.train.model_loader import ModelManager
 from src.train.lora import LoRAConfig
 from src.train.trainer import TrainerManager
 from src.train.model_saver import ModelSaver
 from src.experiments.mlflow_tracker import MLflowTracker
-
-
-# ---------------------------------------------------------
-# Load environment variables
-# ---------------------------------------------------------
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-load_dotenv(PROJECT_ROOT / ".env")
 
 TRAINING_DATASET_PATH = os.getenv("TRAINING_DATASET_PATH")
 VALIDATION_DATASET_PATH = os.getenv("VALIDATION_DATASET_PATH")
@@ -35,26 +32,76 @@ def main():
     # 1. Initialize managers
     # ---------------------------------------------------------
 
-    print("\n[1/8] Initializing managers...")
+    print("\n[1/8] Initializing managers...", flush=True)
 
-    model_manager = ModelManager()
-    trainer_manager = TrainerManager()
+    try:
+     # Check dataset paths
+     print("\nChecking dataset paths...", flush=True)
 
-    train_dataset_loader = DatasetLoader(TRAINING_DATASET_PATH)
-    val_dataset_loader = DatasetLoader(VALIDATION_DATASET_PATH)
+     if not TRAINING_DATASET_PATH:
+        raise ValueError("TRAINING_DATASET_PATH is not defined.")
 
-    lora_config = LoRAConfig()
+     if not VALIDATION_DATASET_PATH:
+        raise ValueError("VALIDATION_DATASET_PATH is not defined.")
 
-    model_saver = ModelSaver(
-        gguf_dir=os.getenv("GGUF_MODEL_DIR")
-    )
+     if not Path(TRAINING_DATASET_PATH).is_file():
+        raise FileNotFoundError(
+            f"Training dataset not found: {TRAINING_DATASET_PATH}"
+        )
 
-    mlflow_tracker = MLflowTracker()
+     if not Path(VALIDATION_DATASET_PATH).is_file():
+        raise FileNotFoundError(
+            f"Validation dataset not found: {VALIDATION_DATASET_PATH}"
+        )
 
-    run_name = os.getenv(
+     # Initialize ModelManager
+     print("Initializing ModelManager...", flush=True)
+     model_manager = ModelManager()
+     print("ModelManager initialized.", flush=True)
+
+     # Initialize TrainerManager
+     print("Initializing TrainerManager...", flush=True)
+     trainer_manager = TrainerManager()
+     print("TrainerManager initialized.", flush=True)
+
+     # Initialize datasets
+     print("Initializing DatasetLoaders...", flush=True)
+     train_dataset_loader = DatasetLoader(TRAINING_DATASET_PATH)
+     val_dataset_loader = DatasetLoader(VALIDATION_DATASET_PATH)
+     print("DatasetLoaders initialized.", flush=True)
+
+     # Initialize LoRA
+     print("Initializing LoRAConfig...", flush=True)
+     lora_config = LoRAConfig()
+     print("LoRAConfig initialized.", flush=True)
+
+     # Initialize ModelSaver
+     print("Initializing ModelSaver...", flush=True)
+     gguf_dir = os.getenv("GGUF_MODEL_DIR", "gguf_model_gguf")
+     model_saver = ModelSaver(gguf_dir=gguf_dir)
+     print("ModelSaver initialized.", flush=True)
+
+     # Initialize MLflow
+     print("Initializing MLflowTracker...", flush=True)
+     mlflow_tracker = MLflowTracker()
+     print("MLflowTracker initialized.", flush=True)
+
+     run_name = os.getenv(
         "MLFLOW_TRAINING_RUN_NAME",
         "Phi3_LoRA_Training"
     )
+
+    except Exception:  
+      import traceback
+
+      print("\nMANAGER INITIALIZATION FAILED:", flush=True)
+      traceback.print_exc()
+      raise
+    
+    run_name = os.getenv(
+            "MLFLOW_TRAINING_RUN_NAME",
+            "Phi3_LoRA_Training"
+        )
 
     # ---------------------------------------------------------
     # START ONE MLFLOW RUN FOR THE ENTIRE PIPELINE

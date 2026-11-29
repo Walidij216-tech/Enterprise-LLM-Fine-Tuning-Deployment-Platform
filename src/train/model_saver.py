@@ -1,14 +1,13 @@
 
-
 from pathlib import Path
 
 
 class ModelSaver:
     """
-    Save and export the fine-tuned LLM.
+    Export a fine-tuned model into GGUF format.
 
     Supported format:
-    - GGUF (Q4_K_M)
+    - GGUF Q4_K_M
     """
 
     def __init__(self, gguf_dir="gguf_model"):
@@ -16,14 +15,10 @@ class ModelSaver:
 
     def save_model(self, model, tokenizer):
         """
-        Export the fine-tuned model into GGUF format.
-
-        Args:
-            model: Fine-tuned model.
-            tokenizer: Model tokenizer.
+        Export the fine-tuned model into GGUF.
 
         Returns:
-            Dictionary containing the exported model path.
+            Dictionary containing the GGUF and Modelfile paths.
         """
 
         if model is None or tokenizer is None:
@@ -31,13 +26,11 @@ class ModelSaver:
                 "Model and tokenizer must not be None."
             )
 
-        # Create output directory
-        self.gguf_dir.mkdir(
+        self.gguf_dir.parent.mkdir(
             parents=True,
             exist_ok=True
         )
 
-        # Export model to GGUF
         print("\n" + "=" * 60)
         print("EXPORTING FINE-TUNED MODEL TO GGUF")
         print("=" * 60)
@@ -48,23 +41,16 @@ class ModelSaver:
             quantization_method="q4_k_m"
         )
 
-        # Unsloth generates the GGUF file in a sibling directory
-        gguf_output_dir = Path(
-            f"{self.gguf_dir}_gguf"
+        # Unsloth generates the quantized model
+        # in a sibling directory ending with _gguf.
+        gguf_output_dir = self.gguf_dir.with_name(
+            self.gguf_dir.name + "_gguf"
         )
 
-        # Verify GGUF export
         gguf_files = list(
             gguf_output_dir.rglob("*.gguf")
         )
 
-        if not gguf_files:
-            raise FileNotFoundError(
-                f"No GGUF file found in "
-                f"{gguf_output_dir.resolve()}."
-            )
-
-        # Select the Q4_K_M quantized model
         quantized_files = [
             file for file in gguf_files
             if "Q4_K_M" in file.name.upper()
@@ -78,9 +64,20 @@ class ModelSaver:
 
         gguf_file = quantized_files[0]
 
+        modelfile = gguf_output_dir / "Modelfile"
+
         print("\nGGUF export completed successfully!")
         print(f"GGUF model: {gguf_file.resolve()}")
 
+        if modelfile.exists():
+            print(f"Modelfile: {modelfile.resolve()}")
+
         return {
-            "gguf_model": str(gguf_file.resolve())
+            "gguf_model": str(gguf_file.resolve()),
+            "gguf_directory": str(gguf_output_dir.resolve()),
+            "modelfile": (
+                str(modelfile.resolve())
+                if modelfile.exists()
+                else None
+            )
         }

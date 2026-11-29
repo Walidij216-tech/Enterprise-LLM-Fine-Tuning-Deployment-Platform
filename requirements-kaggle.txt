@@ -1,0 +1,11 @@
+unsloth
+transformers
+datasets
+trl
+peft
+accelerate
+bitsandbytes
+mlflow
+pandas
+numpy
+scikit-learn

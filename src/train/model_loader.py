@@ -16,21 +16,26 @@ class ModelManager:
     """
 
     def __init__(self, env_path: str = ".env"):
+        project_root = Path(__file__).resolve().parents[2]
+        dotenv_path = Path(env_path)
 
-        # Load environment variables
-        load_dotenv(dotenv_path=env_path)
+        if not dotenv_path.is_absolute():
+         dotenv_path = project_root / dotenv_path
+
+        load_dotenv(dotenv_path=dotenv_path, override=False)
 
         # Model configuration
         self.model_name = os.getenv(
-            "MODEL_NAME"
-        )
-
+          "MODEL_NAME",
+         "unsloth/Phi-3-mini-4k-instruct-bnb-4bit"
+                )
         self.max_seq_length = int(
-            os.getenv("MAX_SEQ_LENGTH")
-        )
+       os.getenv("MAX_SEQ_LENGTH", "2048")
+)
 
         self.load_in_4bit = (
-            os.getenv("LOAD_IN_4BIT")).strip().lower() == "true"
+       os.getenv("LOAD_IN_4BIT", "true").strip().lower() == "true"
+    )
 
         # Model components
         self.model = None
