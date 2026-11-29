@@ -328,6 +328,9 @@ class KaggleTrainingPipeline:
         "VAL_RATIO": "0.10",
         "TEST_RATIO": "0.10",
         "SIMILARITY_THRESHOLD": "0.90",
+        # MLFlow configuration
+        "MLFLOW_EXPERIMENT_NAME": "Phi3-Fine-Tuning",
+        "MLFLOW_TRACKING_URI": "sqlite:////kaggle/working/mlflow.db",
     }
 
      for key, value in training_config.items():
