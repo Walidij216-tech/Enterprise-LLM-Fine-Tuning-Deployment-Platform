@@ -59,7 +59,7 @@ class KaggleConfig:
 
     kaggle_model_handle: str = os.getenv(
     "KAGGLE_MODEL_HANDLE",
-    "TON_VERITABLE_HANDLE_KAGGLE"
+    "walidjbeli/phi3-product-extractor/pyTorch/lora-adapter"
 )
 
     mlflow_tracking_uri: str = os.getenv(
