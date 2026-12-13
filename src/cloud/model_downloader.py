@@ -1,5 +1,7 @@
 
+
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -10,15 +12,18 @@ from pathlib import Path
 
 class ModelDownloader:
     """
-    Download Kaggle outputs, extract the GGUF model,
+    Download selected Kaggle outputs, extract the GGUF model,
     generate the Ollama Modelfile and install the model.
     """
+
+    GGUF_FILENAME = "Phi-3-mini-4k-instruct.Q4_K_M.gguf"
+    ZIP_FILENAME = "product-extractor.zip"
 
     def __init__(
         self,
         kernel_id,
         destination_dir="models/gguf_model",
-        ollama_model_name="product-extractor:latest"
+        ollama_model_name="product-extractor"
     ):
         self.kernel_id = kernel_id
         self.destination_dir = Path(destination_dir).resolve()
@@ -30,48 +35,212 @@ class ModelDownloader:
         )
 
     # -----------------------------------------------------
-    # 1. DOWNLOAD KAGGLE OUTPUTS
+    # 1. LOCATE KAGGLE CLI
+    # -----------------------------------------------------
+
+    def get_kaggle_executable(self):
+
+        kaggle_executable = shutil.which("kaggle")
+
+        # Fallback: search in the active Python environment.
+        if not kaggle_executable:
+            import sys
+
+            scripts_dir = Path(sys.executable).parent
+
+            candidates = [
+                scripts_dir / "kaggle.exe",
+                scripts_dir / "kaggle"
+            ]
+
+            for candidate in candidates:
+                if candidate.exists():
+                    kaggle_executable = str(candidate)
+                    break
+
+        if not kaggle_executable:
+            raise FileNotFoundError(
+                "Kaggle CLI not found. "
+                "Install it in your active Python environment."
+            )
+
+        return kaggle_executable
+
+    # -----------------------------------------------------
+    # 2. DOWNLOAD ONLY REQUIRED KAGGLE OUTPUTS
     # -----------------------------------------------------
 
     def download_outputs(self, output_dir, env=None):
 
-        output_dir = Path(output_dir)
+        output_dir = Path(output_dir).resolve()
         output_dir.mkdir(parents=True, exist_ok=True)
 
+        kaggle_executable = self.get_kaggle_executable()
+
+        process_env = os.environ.copy()
+
+        if env:
+            process_env.update(env)
+
+        # Download only the ZIP archive and the GGUF model.
+        file_pattern = (
+            r"(?i).*Phi-3-mini-4k-instruct\.Q4_K_M\.gguf$"
+              )
+
         command = [
-            "kaggle",
+            kaggle_executable,
             "kernels",
             "output",
             self.kernel_id,
             "-p",
             str(output_dir),
-            "-o"
+            "--file-pattern",
+            file_pattern,
+            "--force"
         ]
 
-        print("\nDownloading Kaggle outputs...")
+        print("\nDownloading Kaggle model artifacts...")
+        print("Kernel:", self.kernel_id)
+        print("Destination:", output_dir)
 
-        subprocess.run(
+        result = subprocess.run(
             command,
             capture_output=True,
             text=True,
-            env=env,
-            check=True
+            env=process_env,
+            check=False
         )
+
+        if result.stdout:
+            print("\nKaggle output:")
+            print(result.stdout)
+
+        if result.returncode != 0:
+            raise RuntimeError(
+                "Kaggle output download failed.\n"
+                f"Return code: {result.returncode}\n"
+                f"Error: {result.stderr}"
+            )
+
+        downloaded_files = [
+            file for file in output_dir.rglob("*")
+            if file.is_file()
+        ]
+
+        print("\nDownloaded files:")
+
+        for file in downloaded_files:
+            size_mb = file.stat().st_size / (1024 ** 2)
+
+            print(
+                f"- {file.name} "
+                f"({size_mb:.2f} MB)"
+            )
+
+        if not downloaded_files:
+            raise FileNotFoundError(
+                "Kaggle command succeeded but no files were downloaded."
+            )
 
         return output_dir
 
     # -----------------------------------------------------
-    # 2. EXTRACT ZIP ARCHIVE
+    # 3. VALIDATE GGUF FILE
+    # -----------------------------------------------------
+
+    def validate_gguf(self, gguf_file):
+
+        gguf_file = Path(gguf_file)
+
+        if not gguf_file.exists():
+            raise FileNotFoundError(
+                f"GGUF file does not exist: {gguf_file}"
+            )
+
+        if gguf_file.stat().st_size < 1024 * 1024:
+            raise ValueError(
+                f"GGUF file is suspiciously small: {gguf_file}\n"
+                "The downloaded file may be incomplete "
+                "or a Git LFS pointer."
+            )
+
+        with gguf_file.open("rb") as file:
+            magic = file.read(4)
+
+        if magic != b"GGUF":
+            raise ValueError(
+                f"Invalid GGUF header: {gguf_file}"
+            )
+
+        print("\nGGUF validation successful.")
+        print(
+            f"Model size: "
+            f"{gguf_file.stat().st_size / (1024 ** 3):.2f} GB"
+        )
+
+        return gguf_file
+
+    # -----------------------------------------------------
+    # 4. FIND THE QUANTIZED GGUF MODEL
+    # -----------------------------------------------------
+
+    def find_gguf_model(self, directory):
+
+        directory = Path(directory)
+
+        gguf_files = list(
+            directory.rglob("*.gguf")
+        )
+
+        if not gguf_files:
+            raise FileNotFoundError(
+                f"No GGUF file found in: {directory}"
+            )
+
+        quantized_files = [
+            file for file in gguf_files
+            if "Q4_K_M" in file.name.upper()
+        ]
+
+        if not quantized_files:
+            raise FileNotFoundError(
+                "No Q4_K_M quantized model found."
+            )
+
+        # Prefer the exact expected model filename.
+        exact_matches = [
+            file for file in quantized_files
+            if file.name == self.GGUF_FILENAME
+        ]
+
+        gguf_file = (
+            exact_matches[0]
+            if exact_matches
+            else quantized_files[0]
+        )
+
+        return self.validate_gguf(gguf_file)
+
+    # -----------------------------------------------------
+    # 5. EXTRACT ZIP ARCHIVE SAFELY
     # -----------------------------------------------------
 
     def extract_archive(self, archive_path, extract_dir):
 
-        extract_dir = Path(extract_dir)
-        extract_dir.mkdir(parents=True, exist_ok=True)
+        archive_path = Path(archive_path)
+        extract_dir = Path(extract_dir).resolve()
+
+        if not zipfile.is_zipfile(archive_path):
+            raise ValueError(
+                f"Invalid ZIP archive: {archive_path}"
+            )
+
+        extract_dir.mkdir(
+            parents=True,
+            exist_ok=True
+        )
 
         with zipfile.ZipFile(archive_path, "r") as archive:
-
-            root = extract_dir.resolve()
 
             for member in archive.infolist():
 
@@ -79,17 +248,20 @@ class ModelDownloader:
                     extract_dir / member.filename
                 ).resolve()
 
-                if not target.is_relative_to(root):
+                if not target.is_relative_to(extract_dir):
                     raise ValueError(
-                        "Unsafe path in ZIP archive."
+                        "Unsafe path detected in ZIP archive."
                     )
 
             archive.extractall(extract_dir)
 
+        print("\nZIP archive extracted successfully.")
+        print("Extraction directory:", extract_dir)
+
         return extract_dir
 
     # -----------------------------------------------------
-    # 3. GENERATE OLLAMA MODELFILE
+    # 6. GENERATE OLLAMA MODELFILE
     # -----------------------------------------------------
 
     def create_modelfile(self, gguf_file):
@@ -101,14 +273,29 @@ class ModelDownloader:
 # 1. BASE MODEL
 # =========================================================
 
-FROM ./{gguf_file.name}
+# Specifies the GGUF file containing the fine-tuned model.
+# Ollama loads this file as the base model.
+#
+# The path is relative to the directory where the Modelfile
+# is located (or the build context used by Ollama).
+
+FROM ./gguf_model/Phi-3-mini-4k-instruct.Q4_K_M.gguf
 
 
 # =========================================================
 # 2. GENERATION PARAMETERS
 # =========================================================
 
+# Controls the randomness of generated responses.
+# Lower values (e.g., 0.2) produce more deterministic outputs.
+# Higher values (e.g., 0.9) produce more creative responses.
 PARAMETER temperature 0.7
+
+
+# Controls nucleus sampling.
+# The model considers tokens whose cumulative probability
+# reaches the specified threshold.
+# Lower values restrict token selection.
 PARAMETER top_p 0.9
 
 
@@ -116,7 +303,13 @@ PARAMETER top_p 0.9
 # 3. STOP SEQUENCES
 # =========================================================
 
+# Stops generation when the specified token is generated.
+# This token marks the end of the model's response.
 PARAMETER stop "<|end_of_text|>"
+
+
+# Stops generation when a new user message begins.
+# Prevents the model from generating beyond its response.
 PARAMETER stop "<|user|>"
 
 
@@ -124,8 +317,13 @@ PARAMETER stop "<|user|>"
 # 4. PROMPT TEMPLATE
 # =========================================================
 
+# Defines how Ollama structures the input prompt
+# before sending it to the model.
+#
+# .Prompt represents the user's input.
+
 TEMPLATE """<|user|>
-{{{{ .Prompt }}}}<|assistant|>
+{{ .Prompt }}<|assistant|>
 """
 
 
@@ -133,7 +331,11 @@ TEMPLATE """<|user|>
 # 5. SYSTEM INSTRUCTION
 # =========================================================
 
+# Defines the assistant's general behavior.
+# This instruction is applied as the system prompt.
+
 SYSTEM """You are a helpful AI assistant."""
+
 '''.strip()
 
         modelfile_path = (
@@ -151,97 +353,105 @@ SYSTEM """You are a helpful AI assistant."""
         return modelfile_path
 
     # -----------------------------------------------------
-    # 4. INSTALL MODEL INTO OLLAMA
+    # 7. INSTALL MODEL INTO OLLAMA
     # -----------------------------------------------------
+
 
     def install_ollama(self, modelfile_path):
 
-        if not shutil.which("ollama"):
-            raise FileNotFoundError(
-                "Ollama CLI not found. Install Ollama first."
-            )
-
-        print("\nCreating Ollama model...")
-
-        command = [
-            "ollama",
-            "create",
-            self.ollama_model_name,
-            "-f",
-            str(Path(modelfile_path).resolve())
-        ]
-
-        subprocess.run(
-            command,
-            cwd=str(self.destination_dir),
-            check=True
+     if not shutil.which("ollama"):
+        raise FileNotFoundError(
+            "Ollama CLI not found. Install Ollama first."
         )
 
-        print("\nChecking Ollama installation...")
+     # Normalize model name.
+     model_name = self.ollama_model_name.strip()
 
-        result = subprocess.run(
-            ["ollama", "list"],
-            capture_output=True,
-            text=True,
-            check=True
+     if not model_name:
+        raise ValueError("Ollama model name cannot be empty.")
+
+     print("\nCreating Ollama model...")
+     print("Model name:", model_name)
+     print("Modelfile:", modelfile_path)
+
+     command = [
+        "ollama",
+        "create",
+        model_name,
+        "-f",
+        str(Path(modelfile_path).resolve())
+    ]
+
+     result = subprocess.run(
+        command,
+        cwd=str(self.destination_dir),
+        capture_output=True,
+        text=True,
+        check=False
+    )
+
+     if result.stdout:
+        print(result.stdout)
+
+     if result.stderr:
+        print(result.stderr)
+
+     if result.returncode != 0:
+        raise RuntimeError(
+            "Ollama model creation failed.\n"
+            f"Command: {command}\n"
+            f"Error: {result.stderr}"
         )
 
-        if self.ollama_model_name.split(":")[0] not in result.stdout:
-            raise RuntimeError(
-                "Model creation could not be verified with ollama list."
-            )
+     # Verify installation.
+     print("\nChecking Ollama installation...")
 
-        print("\nOllama model installed successfully!")
-        print("Model name:", self.ollama_model_name)
+     verification = subprocess.run(
+        ["ollama", "list"],
+        capture_output=True,
+        text=True,
+        check=True
+    )
+
+     print(verification.stdout)
+
+     if model_name.split(":")[0] not in verification.stdout:
+        raise RuntimeError(
+            "Model creation could not be verified."
+        )
+
+     print("\nOllama model installed successfully!")
+     print("Model name:", model_name)
+
 
     # -----------------------------------------------------
-    # 5. COPY GGUF + GENERATE MODELFILE + INSTALL
+    # 8. COPY GGUF + GENERATE MODELFILE + INSTALL
     # -----------------------------------------------------
 
-    def install_model(self, extracted_dir):
+    def install_model(self, gguf_file):
 
-        extracted_dir = Path(extracted_dir)
+        gguf_file = self.validate_gguf(gguf_file)
 
-        gguf_files = list(
-            extracted_dir.rglob("*.gguf")
-        )
-
-        if not gguf_files:
-            raise FileNotFoundError(
-                "No GGUF file found in downloaded outputs."
-            )
-
-        quantized_files = [
-            file for file in gguf_files
-            if "Q4_K_M" in file.name.upper()
-        ]
-
-        if not quantized_files:
-            raise FileNotFoundError(
-                "Q4_K_M model not found."
-            )
-
-        gguf_file = quantized_files[0]
-
-        # Copy GGUF into the local project.
         local_gguf = (
             self.destination_dir / gguf_file.name
         )
 
-        shutil.copy2(
-            gguf_file,
-            local_gguf
-        )
+        # Avoid copying the file onto itself.
+        if gguf_file.resolve() != local_gguf.resolve():
+            print("\nCopying GGUF model...")
 
-        print("\nGGUF copied:")
+            shutil.copy2(
+                gguf_file,
+                local_gguf
+            )
+
+        print("\nGGUF model ready:")
         print(local_gguf)
 
-        # Generate Modelfile automatically.
         modelfile_path = self.create_modelfile(
             local_gguf
         )
 
-        # Create and register model in Ollama.
         self.install_ollama(
             modelfile_path
         )
@@ -253,7 +463,7 @@ SYSTEM """You are a helpful AI assistant."""
         }
 
     # -----------------------------------------------------
-    # 6. COMPLETE DOWNLOAD AND INSTALLATION WORKFLOW
+    # 9. COMPLETE DOWNLOAD AND INSTALLATION WORKFLOW
     # -----------------------------------------------------
 
     def download_and_install(self, env=None):
@@ -267,35 +477,60 @@ SYSTEM """You are a helpful AI assistant."""
             download_dir = temporary_dir / "outputs"
             extract_dir = temporary_dir / "extracted"
 
-            # Download Kaggle outputs.
+            # Step 1: Download only the required artifacts.
             self.download_outputs(
                 download_dir,
                 env=env
             )
 
-            # Find ZIP archive.
-            archives = list(
-                download_dir.rglob("*.zip")
+            # Step 2: Look for the direct GGUF download.
+            direct_gguf = list(
+                download_dir.rglob(self.GGUF_FILENAME)
             )
 
-            if not archives:
-                raise FileNotFoundError(
-                    "No ZIP archive found in Kaggle outputs."
+            if direct_gguf:
+                print("\nDirect GGUF file found.")
+
+                gguf_file = self.validate_gguf(
+                    direct_gguf[0]
                 )
 
-            archive_path = archives[0]
+            else:
+                # Step 3: If needed, use the ZIP archive.
+                archives = list(
+                    download_dir.rglob(self.ZIP_FILENAME)
+                )
 
-            # Extract ZIP.
-            self.extract_archive(
-                archive_path,
-                extract_dir
-            )
+                if not archives:
+                    raise FileNotFoundError(
+                        "Neither the expected GGUF model "
+                        "nor product-extractor.zip was downloaded."
+                    )
 
-            # Copy GGUF, generate Modelfile and install Ollama.
+                archive_path = archives[0]
+
+                print("\nUsing ZIP archive:")
+                print(archive_path)
+
+                self.extract_archive(
+                    archive_path,
+                    extract_dir
+                )
+
+                gguf_file = self.find_gguf_model(
+                    extract_dir
+                )
+
+            # Step 4: Copy model, generate Modelfile,
+            # and install into Ollama.
             return self.install_model(
-                extract_dir
+                gguf_file
             )
 
+
+# =========================================================
+# MAIN
+# =========================================================
 
 if __name__ == "__main__":
 
@@ -313,5 +548,7 @@ if __name__ == "__main__":
     result = downloader.download_and_install()
 
     print("\nInstallation result:")
-    print(result)
+
+    for key, value in result.items():
+        print(f"{key}: {value}")
 

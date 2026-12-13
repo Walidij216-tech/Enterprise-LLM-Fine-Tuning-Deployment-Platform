@@ -15,3 +15,7 @@ mlruns/
 gguf_model/
 README1.md
 outputs/
+kaggle_outputs/
+test_kaggle_outputs/
+unsloth_compiled_cache/
+*.png

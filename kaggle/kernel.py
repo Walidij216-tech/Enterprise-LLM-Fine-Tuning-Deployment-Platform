@@ -12,7 +12,6 @@ from dataclasses import dataclass
 # 1. CONFIGURATION CLASS
 # ============================================================
 
-@dataclass
 
 @dataclass
 class KaggleConfig:
@@ -50,25 +49,17 @@ class KaggleConfig:
         "TRAIN_MODULE", "src.train.main"
     )
 
-    gguf_dir: Path = Path(
-        os.getenv(
-            "GGUF_MODEL_DIR",
-            "/kaggle/working/gguf_model"
-        )
-    )
 
-    gguf_output_dir: Path = Path(
-        os.getenv(
-            "GGUF_OUTPUT_DIR",
-            "/kaggle/working/gguf_model_gguf"
-        )
+    adapter_dir: Path = Path(
+    os.getenv(
+        "LORA_ADAPTER_DIR",
+        "/kaggle/working/phi3_product_extractor_adapter"
     )
+     )
 
-    output_zip: Path = Path(
-        os.getenv(
-            "OUTPUT_ZIP",
-            "/kaggle/working/product-extractor.zip"
-        )
+    kaggle_model_handle: str = os.getenv(
+      "KAGGLE_MODEL_HANDLE",
+      ""
     )
 
     mlflow_tracking_uri: str = os.getenv(
@@ -99,7 +90,6 @@ class KaggleConfig:
         print("Training file:", self.train_filename)
         print("Validation file:", self.validation_filename)
         print("Training module:", self.train_module)
-        print("GGUF output directory:", self.gguf_output_dir)
 
 # ============================================================
 # 2. TRAINING PIPELINE CLASS
@@ -245,34 +235,18 @@ class KaggleTrainingPipeline:
     
     def load_datasets(self):
 
-     print("\n[3/7] LOCATING DATASETS")
+      print("\n[3/7] LOCATING DATASETS")
 
-     # Dataset directory inside the cloned project
-     split_dir = self.config.project_dir / "src" / "data" / "split"
+      self.train_dataset_path = self.find_dataset_file(
+        self.config.train_filename
+    )
 
-     # Expected dataset paths
-     train_file = split_dir / "train.json"
-     validation_file = split_dir / "validation.json"
+      self.validation_dataset_path = self.find_dataset_file(
+        self.config.validation_filename
+    )
 
-     # Verify files
-     if not train_file.exists():
-        raise FileNotFoundError(
-            f"Training dataset not found: {train_file}"
-        )
-
-     if not validation_file.exists():
-        raise FileNotFoundError(
-            f"Validation dataset not found: {validation_file}"
-        )
-
-    # Store dataset paths
-     self.train_dataset_path = train_file
-     self.validation_dataset_path = validation_file
-
-     print("Training dataset:", self.train_dataset_path)
-     print("Validation dataset:", self.validation_dataset_path)
-
-     print("Both datasets successfully located.")
+      print("Training dataset:", self.train_dataset_path)
+      print("Validation dataset:", self.validation_dataset_path)
 
 
     # --------------------------------------------------------
@@ -280,6 +254,77 @@ class KaggleTrainingPipeline:
     # --------------------------------------------------------
 
     def configure_environment(self):
+
+     print("\n[4/7] CONFIGURING ENVIRONMENT", flush=True)
+
+     os.environ["TRAINING_DATASET_PATH"] = str(
+        self.train_dataset_path
+    )
+
+     os.environ["VALIDATION_DATASET_PATH"] = str(
+        self.validation_dataset_path
+    )
+
+     os.environ["PYTHONPATH"] = str(
+        self.config.project_dir
+    )
+
+     os.environ["MLFLOW_TRACKING_URI"] = (
+        self.config.mlflow_tracking_uri
+    )
+
+     training_config = {
+        "MODEL_NAME": "unsloth/Phi-3-mini-4k-instruct-bnb-4bit",
+        "MAX_SEQ_LENGTH": "2048",
+        "LOAD_IN_4BIT": "true",
+
+        # LoRA
+        "LORA_R": "64",
+        "LORA_ALPHA": "128",
+        "LORA_DROPOUT": "0.0",
+        "LORA_TARGET_MODULES": (
+            "q_proj,k_proj,v_proj,o_proj,"
+            "gate_proj,up_proj,down_proj"
+        ),
+        "USE_GRADIENT_CHECKPOINTING": "unsloth",
+        "LORA_RANDOM_STATE": "3407",
+        "USE_RSLORA": "false",
+
+        # Training
+        "OUTPUT_DIR": "outputs",
+        "PER_DEVICE_TRAIN_BATCH_SIZE": "1",
+        "GRADIENT_ACCUMULATION_STEPS": "8",
+        "NUM_TRAIN_EPOCHS": "3",
+        "LEARNING_RATE": "2e-4",
+        "WARMUP_STEPS": "10",
+        "LOGGING_STEPS": "25",
+        "WEIGHT_DECAY": "0.01",
+        "SEED": "3407",
+        "DATASET_NUM_PROC": "2",
+
+        # MLflow
+        "MLFLOW_EXPERIMENT_NAME": "Phi3-Fine-Tuning",
+    }
+
+     for key, value in training_config.items():
+        os.environ[key] = value
+
+     os.environ["KAGGLE_MODEL_HANDLE"] = (
+        self.config.kaggle_model_handle
+    )
+
+     os.environ["LORA_ADAPTER_DIR"] = str(
+        self.config.adapter_dir
+    )
+
+     os.chdir(self.config.project_dir)
+
+     print("\nTraining configuration:")
+
+     for key, value in training_config.items():
+        print(f"{key} = {value}")
+
+     print("Environment configured successfully.")
      """Configure environment variables for the Kaggle training process."""
 
      print("\n[4/7] CONFIGURING ENVIRONMENT", flush=True)
@@ -403,81 +448,41 @@ class KaggleTrainingPipeline:
         print("Fine-tuning completed.")
 
     # --------------------------------------------------------
-    # STEP 6: Verify GGUF model
+    # STEP 6: Verify model adapter
     # --------------------------------------------------------
 
-    def verify_gguf(self):
+    def verify_adapter(self):
 
-        print("\n[6/7] VERIFYING GGUF EXPORT")
+     print("\n[6/6] VERIFYING LORA ADAPTER")
 
-        if not self.config.gguf_output_dir.exists():
-            raise FileNotFoundError(
-                f"GGUF output directory not found: "
-                f"{self.config.gguf_output_dir}"
-            )
+     adapter_dir = self.config.adapter_dir
 
-        gguf_files = list(
-            self.config.gguf_output_dir.rglob("*.gguf")
+     if not adapter_dir.exists():
+        raise FileNotFoundError(
+            f"Adapter directory not found: {adapter_dir}"
         )
 
-        q4_files = [
-            file for file in gguf_files
-            if "Q4_K_M" in file.name.upper()
-        ]
+     adapter_config = adapter_dir / "adapter_config.json"
 
-        if not q4_files:
-            raise FileNotFoundError(
-                "Q4_K_M GGUF model was not generated."
-            )
-
-        self.gguf_file = q4_files[0]
-
-        print("GGUF model found:", self.gguf_file)
-
-    # --------------------------------------------------------
-    # STEP 7: Package model
-    # --------------------------------------------------------
-
-    def package_model(self):
-
-        print("\n[7/7] PACKAGING MODEL")
-
-        self.config.output_zip.parent.mkdir(
-            parents=True,
-            exist_ok=True
+     if not adapter_config.exists():
+        raise FileNotFoundError(
+            "adapter_config.json was not generated."
         )
 
-        if self.config.output_zip.exists():
-            self.config.output_zip.unlink()
+     weight_files = list(
+        adapter_dir.glob("adapter_model.*")
+    )
 
-        with zipfile.ZipFile(
-            self.config.output_zip,
-            "w",
-            compression=zipfile.ZIP_DEFLATED
-        ) as archive:
-
-            for file in self.config.gguf_output_dir.rglob("*"):
-
-                if file.is_file():
-
-                    archive.write(
-                        file,
-                        arcname=file.relative_to(
-                            self.config.gguf_output_dir
-                        )
-                    )
-
-        print("Model archive created:")
-        print(self.config.output_zip)
-
-        print(
-            "Archive size (GB):",
-            round(
-                self.config.output_zip.stat().st_size
-                / (1024 ** 3),
-                2
-            )
+     if not weight_files:
+        raise FileNotFoundError(
+            "LoRA adapter weights were not generated."
         )
+
+     print("Adapter configuration:", adapter_config)
+     print("Adapter weights:", weight_files)
+     print("Local adapter verification successful.")
+
+    
 
     # --------------------------------------------------------
     # MAIN PIPELINE
@@ -485,32 +490,31 @@ class KaggleTrainingPipeline:
 
     def run(self):
 
-        print("=" * 65)
-        print("KAGGLE FINE-TUNING PIPELINE")
-        print("=" * 65)
+     print("=" * 65)
+     print("KAGGLE LORA FINE-TUNING PIPELINE")
+     print("=" * 65)
 
-        self.clone_project()
+     self.clone_project()
 
-        self.install_dependencies()
+     self.install_dependencies()
 
-        self.load_datasets()
+     self.load_datasets()
 
-        self.configure_environment()
+     self.configure_environment()
 
-        self.train_model()
+     self.train_model()
 
-        self.verify_gguf()
+     self.verify_adapter()
 
-        self.package_model()
+     print("\n" + "=" * 65)
+     print("KAGGLE LORA PIPELINE COMPLETED SUCCESSFULLY")
+     print("=" * 65)
 
-        print("\n" + "=" * 65)
-        print("KAGGLE PIPELINE COMPLETED SUCCESSFULLY")
-        print("=" * 65)
-
-        return {
-            "gguf_model": str(self.gguf_file),
-            "output_zip": str(self.config.output_zip)
-        }
+     return {
+        "adapter_dir": str(self.config.adapter_dir),
+        "kaggle_model_handle": self.config.kaggle_model_handle,
+        "status": "completed"
+    }
 
 
 # ============================================================

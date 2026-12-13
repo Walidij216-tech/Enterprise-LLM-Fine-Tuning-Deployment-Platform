@@ -20,7 +20,7 @@ def main():
     load_dotenv(PROJECT_ROOT / ".env")
 
     dataset_path = os.getenv("DATASET_PATH")
-    output_dir = os.getenv("OUTPUT_DIR")
+    output_dir = os.getenv("SPLIT_OUTPUT_DIR")
 
     if not dataset_path:
         raise ValueError(

@@ -1,29 +1,44 @@
+
 import json
-import requests
+import torch
+
 from src.config.evaluation_config import EvaluationConfig
 
 
 class ModelEvaluator:
     """
-    Evaluate a fine-tuned model deployed through Ollama.
+    Evaluate a fine-tuned model directly with Transformers/Unsloth.
+    
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        model,
+        tokenizer,
+        max_new_tokens=512
+    ):
+        if model is None or tokenizer is None:
+            raise ValueError("Model and tokenizer are required.")
 
-        self.model_name = EvaluationConfig.MODEL_NAME
-
-        self.api_url = (
-            f"{EvaluationConfig.API_URL}/api/generate"
+        self.model = model
+        self.tokenizer = tokenizer
+        self.model_name = getattr(
+            EvaluationConfig,
+            "MODEL_NAME",
+            "fine-tuned-model"
         )
-
         self.temperature = EvaluationConfig.TEMPERATURE
+        self.max_new_tokens = max_new_tokens
+
+        # Activate optimized inference mode
+        from unsloth import FastLanguageModel
+        FastLanguageModel.for_inference(self.model)
 
     @staticmethod
     def build_prompt(html_input):
         """
-        Build an inference prompt consistent with training.
+        Keep the same prompt prefix used during training.
         """
-
         return (
             f"### Input: {html_input}\n"
             "### Output:"
@@ -32,52 +47,97 @@ class ModelEvaluator:
     @staticmethod
     def parse_response(response_text):
         """
-        Parse the model response into a Python dictionary.
+        Extract a JSON object from the generated response.
         """
+        if not response_text:
+            return {}, False
 
         try:
-            parsed = json.loads(response_text)
+            parsed = json.loads(response_text.strip())
 
             if isinstance(parsed, dict):
                 return parsed, True
 
-            return {}, False
+        except (json.JSONDecodeError, TypeError):
+            pass
+
+        # Fallback: find the first JSON object in the response
+        try:
+            start = response_text.find("{")
+            end = response_text.rfind("}")
+
+            if start != -1 and end > start:
+                parsed = json.loads(
+                    response_text[start:end + 1]
+                )
+
+                if isinstance(parsed, dict):
+                    return parsed, True
 
         except (json.JSONDecodeError, TypeError):
-            return {}, False
+            pass
+
+        return {}, False
 
     def predict(self, html_input):
         """
-        Generate a prediction using Ollama.
+        Generate one prediction locally in the Kaggle GPU runtime.
         """
-
         prompt = self.build_prompt(html_input)
 
-        payload = {
-              "model": self.model_name,
-              "prompt": prompt,
-              "stream": False,
-              "format": "json",
-              "options": {
-              "temperature": self.temperature
-             }
-                  }
-
         try:
-            response = requests.post(
-                self.api_url,
-                json=payload,
-                timeout=180
+            inputs = self.tokenizer(
+                prompt,
+                return_tensors="pt"
             )
 
-            response.raise_for_status()
+            input_device = (
+                self.model.get_input_embeddings().weight.device
+            )
 
-            result = response.json()
+            inputs = {
+                key: value.to(input_device)
+                for key, value in inputs.items()
+            }
 
-            raw_output = result.get("response", "")
+            temperature = float(self.temperature)
 
-            parsed_output, json_valid = (
-                self.parse_response(raw_output)
+            generation_args = {
+                "max_new_tokens": self.max_new_tokens,
+                "eos_token_id": self.tokenizer.eos_token_id,
+                "pad_token_id": self.tokenizer.pad_token_id,
+                "use_cache": True
+            }
+
+            if temperature > 0:
+                generation_args.update({
+                    "do_sample": True,
+                    "temperature": temperature
+                })
+            else:
+                generation_args["do_sample"] = False
+
+            with torch.inference_mode():
+                generated = self.model.generate(
+                    **inputs,
+                    **generation_args
+                )
+
+            # Remove prompt tokens from generated sequence
+            prompt_length = inputs["input_ids"].shape[1]
+
+            generated_tokens = generated[
+                0,
+                prompt_length:
+            ]
+
+            raw_output = self.tokenizer.decode(
+                generated_tokens,
+                skip_special_tokens=True
+            ).strip()
+
+            parsed_output, json_valid = self.parse_response(
+                raw_output
             )
 
             return {
@@ -86,21 +146,8 @@ class ModelEvaluator:
                 "json_valid": json_valid,
                 "error": None
             }
-            '''
-            prediction = {
-    "output": {
-        "name": "Samsung Galaxy S24",
-        "price": "$799",
-        "category": "Smartphone",
-        "manufacturer": "Samsung"
-    },
-    "raw_output": "{\"name\": \"Samsung Galaxy S24\"}",
-    "json_valid": True,
-    "error": None
-             }                            '''
 
-        except requests.RequestException as error:
-
+        except Exception as error:
             return {
                 "output": {},
                 "raw_output": "",
@@ -112,7 +159,6 @@ class ModelEvaluator:
         """
         Generate predictions for all test examples.
         """
-
         predictions = []
 
         for index, example in enumerate(test_dataset):
@@ -122,12 +168,27 @@ class ModelEvaluator:
                 f"{index + 1}/{len(test_dataset)}"
             )
 
-            prediction = self.predict(
-                example["input"]
-            )
-            print(prediction)
-            prediction["example_id"] = index + 1 #creates a new key in the prediction dictionary
+            prediction = self.predict(example["input"])
 
+            prediction["example_id"] = index + 1
             predictions.append(prediction)
 
         return predictions
+
+
+
+
+
+'''
+prediction = {
+    "output": {
+        "name": "Samsung Galaxy S24",
+        "price": "$799",
+        "category": "Smartphone",
+        "manufacturer": "Samsung"
+    },
+    "raw_output": "{\"name\": \"Samsung Galaxy S24\"}",
+    "json_valid": True,
+    "error": None
+             } 
+'''

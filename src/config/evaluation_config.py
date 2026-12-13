@@ -1,3 +1,4 @@
+
 import os
 from pathlib import Path
 from dotenv import load_dotenv
@@ -26,13 +27,17 @@ class EvaluationConfig:
         "product-extractor"
     )
 
-    API_URL = os.getenv(
-        "EVALUATION_API_URL",
-        "http://localhost:11434"
+    MODEL_VERSION = os.getenv(
+        "EVALUATION_MODEL_VERSION",
+        "1"
     )
 
     TEMPERATURE = float(
-        os.getenv("EVALUATION_TEMPERATURE", "0.2")
+        os.getenv("EVALUATION_TEMPERATURE", "0.0")
+    )
+
+    MAX_NEW_TOKENS = int(
+        os.getenv("EVALUATION_MAX_NEW_TOKENS", "512")
     )
 
     OUTPUT_DIR = PROJECT_ROOT / os.getenv(

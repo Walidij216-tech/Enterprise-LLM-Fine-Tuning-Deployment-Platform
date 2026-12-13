@@ -77,8 +77,16 @@ def main():
 
      # Initialize ModelSaver
      print("Initializing ModelSaver...", flush=True)
-     gguf_dir = os.getenv("GGUF_MODEL_DIR", "gguf_model_gguf")
-     model_saver = ModelSaver(gguf_dir=gguf_dir)
+     adapter_dir = os.getenv(
+                             "LORA_ADAPTER_DIR",
+                              "/kaggle/working/phi3_product_extractor_adapter"
+                            )
+
+     model_saver = ModelSaver(
+                        adapter_dir=adapter_dir,
+                        model_handle=os.getenv("KAGGLE_MODEL_HANDLE"),
+                             )
+     
      print("ModelSaver initialized.", flush=True)
 
      # Initialize MLflow
@@ -126,12 +134,13 @@ def main():
 
         # Log model information
         mlflow_tracker.set_tags({
-            "stage": "training",
-            "base_model": "Phi-3 Mini",
-            "fine_tuning": "LoRA",
-            "model_format": "GGUF"
-        })
-
+        "stage": "training",
+        "base_model": "Phi-3 Mini 4K",
+        "fine_tuning": "LoRA",
+        "model_format": "PEFT",
+        "storage": "Kaggle Models",
+                           })
+        
         if isinstance(model_info, dict):
             mlflow_tracker.log_params(model_info)
 
@@ -273,23 +282,38 @@ def main():
 
         # Save the fine-tuned model in GGUF format
         saved_paths = model_saver.save_model(
-            trainer.model,
-            tokenizer
-        )
+           model=trainer.model,
+           tokenizer=tokenizer,
+           metadata={
+            "training_configuration": training_info,
+            "validation_metrics": validation_results,
+            "lora_configuration": {
+            "rank": lora_config.r,
+            "alpha": lora_config.alpha,
+            "dropout": lora_config.dropout,
+            "target_modules": lora_config.target_modules,
+           },
+          },
 
-        print("\nSaved model locations:")
+          version_notes=os.getenv(
+          "KAGGLE_MODEL_VERSION_NOTES",
+          "Phi-3 Mini - LoRA fine-tuning"
+         ),
+                )
+
+        print("\nPublished adapter information:")
         print(json.dumps(saved_paths, indent=4))
 
-        # Record export information
-        mlflow_tracker.log_params({
-            "model_format": "GGUF",
-            "quantization": "Q4_K_M"
-        })
-
-        # Record GGUF export path as a tag
         mlflow_tracker.set_tags({
-            "gguf_export": json.dumps(saved_paths)
-        })
+       "model_format": "PEFT",
+       "adapter_storage": "Kaggle Models",
+       "adapter_only": "true",
+         })
+
+        mlflow_tracker.log_params({
+         "adapter_format": "PEFT",
+         "base_model": model_manager.model_name,
+            })
 
         print("\n" + "=" * 60)
         print("PIPELINE COMPLETED SUCCESSFULLY")

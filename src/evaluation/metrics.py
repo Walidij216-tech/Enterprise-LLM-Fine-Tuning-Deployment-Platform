@@ -1,5 +1,5 @@
-from src.config.evaluation_config import EvaluationConfig
 
+from src.config.evaluation_config import EvaluationConfig
 
 
 class MetricsCalculator:
@@ -10,19 +10,16 @@ class MetricsCalculator:
 
     REQUIRED_FIELDS = EvaluationConfig.REQUIRED_FIELDS
 
-
     @staticmethod
     def normalize(value):
-        """
-        Normalize values before comparison.
-        """
+
         if value is None:
             return ""
 
         return str(value).strip().lower()
 
     @classmethod
-    def calculate_metrics(cls, predictions, references):#cls refers to the class itself with the @classmethod decorator.
+    def calculate_metrics(cls, predictions, references):
 
         if len(predictions) != len(references):
             raise ValueError(
@@ -31,6 +28,11 @@ class MetricsCalculator:
 
         if not references:
             raise ValueError("Evaluation dataset is empty.")
+
+        if not cls.REQUIRED_FIELDS:
+            raise ValueError(
+                "REQUIRED_FIELDS must contain at least one field."
+            )
 
         total_fields = 0
         correct_fields = 0
@@ -43,11 +45,12 @@ class MetricsCalculator:
         valid_json = 0
 
         for prediction, reference in zip(
-            predictions, references
+            predictions,
+            references
         ):
 
-            if prediction.get("json_valid", False): #If the key exists, return its value.If the key does not exist, return False
-                valid_json += 1  
+            if prediction.get("json_valid", False):
+                valid_json += 1
 
             predicted_output = prediction.get("output")
 
@@ -69,20 +72,22 @@ class MetricsCalculator:
                 total_fields += 1
 
                 if predicted_value == expected_value:
+
                     correct_fields += 1
 
-                    if expected_value:#if expected_value exists
+                    if expected_value:
                         true_positive += 1
 
                 else:
+
                     example_correct = False
 
                     if predicted_value:
                         false_positive += 1
-                        #FP:The model produced a value, but it is incorrect.
+
                     if expected_value:
                         false_negative += 1
-                        #FN:The expected price exists, but the model failed to extract it.
+
             if example_correct:
                 exact_matches += 1
 

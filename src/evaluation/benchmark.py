@@ -1,35 +1,31 @@
+
 import json
 import csv
 
-from pathlib import Path
 from src.config.evaluation_config import EvaluationConfig
-
-from src.evaluation.evaluator import ModelEvaluator
-from src.evaluation.metrics import MetricsCalculator
 
 
 class Benchmark:
-
     """
     Run and manage the model evaluation benchmark.
     """
 
-    def __init__(self):
+    def __init__(self, output_dir=None):
 
         self.test_dataset_path = (
             EvaluationConfig.TEST_DATASET_PATH
         )
 
-        self.output_dir = EvaluationConfig.OUTPUT_DIR
+        self.output_dir = (
+            output_dir
+            if output_dir is not None
+            else EvaluationConfig.OUTPUT_DIR
+        )
 
         self.output_dir.mkdir(
             parents=True,
             exist_ok=True
         )
-
-        self.evaluator = ModelEvaluator()
-        self.metrics_calculator = MetricsCalculator()
-
 
     def save_metrics(self, metrics):
 
@@ -50,11 +46,9 @@ class Benchmark:
 
         print(f"Metrics saved to: {metrics_path}")
 
-    def save_predictions(
-        self,
-        predictions,
-        test_dataset
-    ):
+        return metrics_path
+
+    def save_predictions(self, predictions, test_dataset):
 
         predictions_path = (
             self.output_dir / "predictions.csv"
@@ -105,6 +99,8 @@ class Benchmark:
             f"Predictions saved to: {predictions_path}"
         )
 
+        return predictions_path
+
     @staticmethod
     def display_metrics(metrics):
 
@@ -145,6 +141,11 @@ class Benchmark:
         print(
             f"Total Examples:        "
             f"{metrics['total_examples']}"
+        )
+
+        print(
+            f"Correct Examples:      "
+            f"{metrics['correct_examples']}"
         )
 
         print("=" * 55)
