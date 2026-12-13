@@ -58,9 +58,9 @@ class KaggleConfig:
      )
 
     kaggle_model_handle: str = os.getenv(
-      "KAGGLE_MODEL_HANDLE",
-      ""
-    )
+    "KAGGLE_MODEL_HANDLE",
+    "TON_VERITABLE_HANDLE_KAGGLE"
+)
 
     mlflow_tracking_uri: str = os.getenv(
         "MLFLOW_TRACKING_URI",
