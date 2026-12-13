@@ -160,7 +160,7 @@ def main():
         mlflow_tracker.log_params({
             "train_examples": len(train_data),
             "validation_examples": len(validation_data),
-            "base_model": "Phi-3 Mini",
+            "base_model": "unsloth/Phi-3-mini-4k-instruct-bnb-4bit",
             "fine_tuning": "LoRA"
         })
 
@@ -312,7 +312,7 @@ def main():
 
         mlflow_tracker.log_params({
          "adapter_format": "PEFT",
-         "base_model": model_manager.model_name,
+         "base_model": "unsloth/Phi-3-mini-4k-instruct-bnb-4bit",
             })
 
         print("\n" + "=" * 60)
