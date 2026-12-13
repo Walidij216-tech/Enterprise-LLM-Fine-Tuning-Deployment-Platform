@@ -235,18 +235,34 @@ class KaggleTrainingPipeline:
     
     def load_datasets(self):
 
-      print("\n[3/7] LOCATING DATASETS")
+     print("\n[3/7] LOCATING DATASETS")
 
-      self.train_dataset_path = self.find_dataset_file(
-        self.config.train_filename
-    )
+     # Dataset directory inside the cloned project
+     split_dir = self.config.project_dir / "src" / "data" / "split"
 
-      self.validation_dataset_path = self.find_dataset_file(
-        self.config.validation_filename
-    )
+     # Expected dataset paths
+     train_file = split_dir / "train.json"
+     validation_file = split_dir / "validation.json"
 
-      print("Training dataset:", self.train_dataset_path)
-      print("Validation dataset:", self.validation_dataset_path)
+     # Verify files
+     if not train_file.exists():
+        raise FileNotFoundError(
+            f"Training dataset not found: {train_file}"
+        )
+
+     if not validation_file.exists():
+        raise FileNotFoundError(
+            f"Validation dataset not found: {validation_file}"
+        )
+
+     # Store dataset paths
+     self.train_dataset_path = train_file
+     self.validation_dataset_path = validation_file
+
+     print("Training dataset:", self.train_dataset_path)
+     print("Validation dataset:", self.validation_dataset_path)
+
+     print("Both datasets successfully located.")
 
 
     # --------------------------------------------------------
