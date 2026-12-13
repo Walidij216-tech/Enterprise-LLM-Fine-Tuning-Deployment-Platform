@@ -1,6 +1,7 @@
 
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
 import mlflow
 
@@ -15,23 +16,41 @@ class MLflowTracker:
         # Build an absolute SQLite database path
         database_path = PROJECT_ROOT / "mlflow.db"
         tracking_uri = f"sqlite:///{database_path.as_posix()}"
-        
+
         # Configure MLflow
         mlflow.set_tracking_uri(tracking_uri)
 
         self.experiment_name = os.getenv(
-            "MLFLOW_EXPERIMENT_NAME")
+            "MLFLOW_EXPERIMENT_NAME",
+            "phi3-product-extractor"
+        )
 
         mlflow.set_experiment(self.experiment_name)
 
     def start_run(self, run_name):
-        "démarre une expérimentation."
-        return mlflow.start_run(run_name=run_name)
+        """Start a new independent MLflow run."""
+
+        # Close any previously active run
+        if mlflow.active_run() is not None:
+            mlflow.end_run()
+
+        # Always create a new run
+        return mlflow.start_run(
+            run_name=run_name,
+            nested=False
+        )
+
+    @staticmethod
+    def end_run():
+        """End the current MLflow run."""
+
+        if mlflow.active_run() is not None:
+            mlflow.end_run()
 
     @staticmethod
     def _flatten_dict(data, parent_key=""):
         """Convert nested dictionaries into flat MLflow parameters."""
-        "enregistrer des configurations même si elles contiennent plusieurs niveaux de dictionnaires."
+
         flattened = {}
 
         if not isinstance(data, dict):
@@ -43,7 +62,8 @@ class MLflowTracker:
             if isinstance(value, dict):
                 flattened.update(
                     MLflowTracker._flatten_dict(value, new_key)
-                )#this is Recursion: a function calls itself.
+                )
+
             elif value is not None and isinstance(
                 value, (str, int, float, bool)
             ):
@@ -53,15 +73,20 @@ class MLflowTracker:
 
     @staticmethod
     def log_params(params):
-        "enregistre les hyperparamètres"
-        if isinstance(params, dict):
-            flattened = MLflowTracker._flatten_dict(params)
-            if flattened:
-                mlflow.log_params(flattened)#a function provided by the MLflow library:Sends the flattened dictionary to MLflow
+        """Log experiment parameters."""
+
+        if not isinstance(params, dict):
+            return
+
+        flattened = MLflowTracker._flatten_dict(params)
+
+        if flattened:
+            mlflow.log_params(flattened)
 
     @staticmethod
     def log_metrics(metrics, prefix=""):
         """Log numeric metrics only."""
+
         if not isinstance(metrics, dict):
             return
 
@@ -71,8 +96,14 @@ class MLflowTracker:
             metric_name = f"{prefix}{key}"
 
             if isinstance(value, dict):
-                MLflowTracker.log_metrics(value, f"{metric_name}.")#recursion to find numeric metrics at every dictionary level
-            elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                MLflowTracker.log_metrics(
+                    value,
+                    f"{metric_name}."
+                )
+
+            elif isinstance(value, (int, float)) and not isinstance(
+                value, bool
+            ):
                 numeric_metrics[metric_name] = float(value)
 
         if numeric_metrics:
@@ -80,13 +111,14 @@ class MLflowTracker:
 
     @staticmethod
     def log_dict(data, artifact_file):
-        "sauvegarde les rapports JSON comme artefacts."
+        """Save JSON reports as MLflow artifacts."""
+
         mlflow.log_dict(data, artifact_file)
 
     @staticmethod
     def log_artifact(file_path):
-        "it is used to save a file (such as a JSON report, CSV file, "
-        "or configuration file) inside the current MLflow experiment run."
+        """Save a file inside the current MLflow run."""
+
         path = Path(file_path)
 
         if path.is_file():
@@ -96,5 +128,7 @@ class MLflowTracker:
 
     @staticmethod
     def set_tags(tags):
-        "ajoute des informations comme le type de modèle ou le dataset utilisé."
-        mlflow.set_tags(tags)
+        """Add experiment metadata."""
+
+        if isinstance(tags, dict):
+            mlflow.set_tags(tags)
