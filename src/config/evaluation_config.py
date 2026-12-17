@@ -31,7 +31,7 @@ class EvaluationConfig:
         "product-extractor"
     )
 
-    MODEL_VERSION = os.getenv(
+    KAGGLE_MODEL_VERSION = os.getenv(
         "KAGGLE_MODEL_VERSION"
     )
 
