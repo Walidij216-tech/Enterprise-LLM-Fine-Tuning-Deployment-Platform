@@ -17,7 +17,7 @@ with open(config_path, "r", encoding="utf-8") as file:
     config = json.load(file)
 
 os.environ["KAGGLE_MODEL_HANDLE"] = config["model_handle"]
-os.environ["MODEL_VERSION"] = str(config["model_version"])
+os.environ["KAGGLE_MODEL_VERSION"] = str(config["model_version"])
 
 os.environ["KAGGLE_EXPORT_DIR"] = (
     "/kaggle/working/kaggle_export"

@@ -32,8 +32,7 @@ class EvaluationConfig:
     )
 
     MODEL_VERSION = os.getenv(
-        "EVALUATION_MODEL_VERSION",
-        "1"
+        "KAGGLE_MODEL_VERSION"
     )
 
     TEMPERATURE = float(

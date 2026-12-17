@@ -35,7 +35,7 @@ def main():
     metrics_calculator = MetricsCalculator()
     evaluator = ModelEvaluator(
     model_handle=EvaluationConfig.KAGGLE_MODEL_HANDLE,
-    model_version=EvaluationConfig.MODEL_VERSION
+    model_version=EvaluationConfig.KAGGLE_MODEL_VERSION
 )
     benchmark = Benchmark()
     mlflow_tracker = MLflowTracker()
