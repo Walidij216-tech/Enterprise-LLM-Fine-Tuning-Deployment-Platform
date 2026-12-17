@@ -1,8 +1,11 @@
+import csv
+import json
+import mlflow
 
 import os
 from pathlib import Path
 from dotenv import load_dotenv
-
+from src.config.evaluation_config import EvaluationConfig
 from src.evaluation.metrics import MetricsCalculator
 from src.evaluation.evaluator import ModelEvaluator
 from src.evaluation.benchmark import Benchmark
@@ -30,7 +33,10 @@ def main():
     # --------------------------------------------------------
     loader = DatasetLoader(dataset_path)
     metrics_calculator = MetricsCalculator()
-    evaluator = ModelEvaluator()
+    evaluator = ModelEvaluator(
+    model_handle=EvaluationConfig.KAGGLE_MODEL_HANDLE,
+    model_version=EvaluationConfig.MODEL_VERSION
+)
     benchmark = Benchmark()
     mlflow_tracker = MLflowTracker()
 
@@ -82,18 +88,27 @@ def main():
         # Display results
         benchmark.display_metrics(metrics)
 
-        # Save results
+        # Log metrics to MLflow
+        mlflow_tracker.log_metrics(
+            metrics,
+            prefix="test."
+        )
+        
+        # export results
         benchmark.save_metrics(metrics)
         benchmark.save_predictions(
             predictions,
             test_dataset
         )
 
-        # Log metrics to MLflow
-        mlflow_tracker.log_metrics(
-            metrics,
-            prefix="test."
-        )
+
+        benchmark.export_evaluation_results(
+           metrics=metrics,
+           predictions=predictions,
+           test_dataset=test_dataset,
+           model_version=os.getenv("MODEL_VERSION", "unknown")
+                 )
+        
 
         # Save evaluation report in MLflow
         mlflow_tracker.log_dict(

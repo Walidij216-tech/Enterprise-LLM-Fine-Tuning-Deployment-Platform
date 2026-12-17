@@ -1,186 +1,354 @@
 
 import os
-import subprocess
-import shutil
-import time
-import json
+import re
 import sys
+import json
+import time
+import shutil
+import subprocess
 
 from pathlib import Path
+from datetime import datetime
+
 from dotenv import load_dotenv
 
-from src.cloud.model_downloader import ModelDownloader
+from src.experiments.mlflow_tracker import MLflowTracker
 
 
-# Project root
+# ============================================================
+# PROJECT CONFIGURATION
+# ============================================================
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-# Load environment variables from the root .env file
 load_dotenv(PROJECT_ROOT / ".env")
 
 
 class KaggleRunner:
     """
-    Control remote fine-tuning on Kaggle.
+    Orchestrate training and evaluation on separate Kaggle kernels.
 
-    Workflow:
-    - Push kernel
-    - Wait for execution
-    - Download outputs
-    - Install GGUF model locally
+    TRAIN:
+        Push training kernel.py
+        Wait for completion
+        The kernel executes train.py
+        train.py logs its MLflow run and publishes the LoRA adapter
+
+    EVALUATION:
+        Write model version configuration
+        Push evaluation kernel.py
+        Wait for completion
+        The kernel executes evaluation/main.py
+        Download evaluation artifacts
+        Import metrics and artifacts into local MLflow
+
+    No GGUF download.
+    No Ollama installation.
     """
 
-    def __init__(
-        self,
-        kernel_id=None,
-        kernel_dir=None,
-        destination_dir=None,
-        timeout=None,
-        poll_interval=None
-    ):
+    def __init__(self):
 
-        # Read configuration from .env
-        self.kernel_id = (
-            kernel_id or os.getenv("KAGGLE_KERNEL_ID")
+        # ----------------------------------------------------
+        # Kaggle kernels
+        # ----------------------------------------------------
+
+        self.train_kernel_id = os.getenv(
+            "KAGGLE_TRAIN_KERNEL_ID"
         )
 
-        if not self.kernel_id:
-            raise ValueError(
-                "KAGGLE_KERNEL_ID is missing from .env"
-            )
-
-        self.kernel_dir = PROJECT_ROOT / (
-            kernel_dir or os.getenv("KAGGLE_KERNEL_DIR")
+        self.train_kernel_dir = self._path(
+            os.getenv("KAGGLE_TRAIN_KERNEL_DIR")
         )
 
-        self.destination_dir = PROJECT_ROOT / (
-            destination_dir or os.getenv(
-                "MODEL_DOWNLOAD_DIR"
+        self.eval_kernel_id = os.getenv(
+            "KAGGLE_EVAL_KERNEL_ID"
+        )
+
+        self.eval_kernel_dir = self._path(
+            os.getenv("KAGGLE_EVAL_KERNEL_DIR")
+        )
+
+        # ----------------------------------------------------
+        # Published model
+        # ----------------------------------------------------
+
+        self.model_handle = os.getenv(
+            "KAGGLE_MODEL_HANDLE"
+        )
+
+        # ----------------------------------------------------
+        # Local results
+        # ----------------------------------------------------
+
+        self.results_dir = self._path(
+            os.getenv(
+                "KAGGLE_RESULTS_DIR",
+                "artifacts/kaggle_results"
             )
         )
 
         self.timeout = int(
-            timeout if timeout is not None
-            else os.getenv("KAGGLE_TIMEOUT_SECONDS")
+            os.getenv("KAGGLE_TIMEOUT_SECONDS", "21600")
         )
 
         self.poll_interval = int(
-            poll_interval if poll_interval is not None
-            else os.getenv("KAGGLE_POLL_INTERVAL_SECONDS")
+            os.getenv("KAGGLE_POLL_INTERVAL_SECONDS", "60")
         )
 
-        self.downloader = ModelDownloader(
-            kernel_id=self.kernel_id,
-            destination_dir=self.destination_dir
+        self.kaggle_executable = shutil.which("kaggle")
+
+        # ----------------------------------------------------
+        # Local MLflow configuration
+        # ----------------------------------------------------
+
+        self.local_mlflow_uri = os.getenv(
+            "LOCAL_MLFLOW_TRACKING_URI"
         )
-    def get_kaggle_env(self):
-     """
-     Preserve Kaggle OAuth authentication.
-     Remove legacy credential overrides.
-     """
-     env = os.environ.copy()
 
-     env.pop("KAGGLE_USERNAME", None)
-     env.pop("KAGGLE_KEY", None)
+        self.mlflow_experiment = os.getenv(
+            "MLFLOW_EXPERIMENT_NAME",
+            "phi3-product-extractor"
+        )
 
-     return env
+    # ========================================================
+    # PATH
+    # ========================================================
 
+    @staticmethod
+    def _path(value):
+
+        if not value:
+            return None
+
+        path = Path(value).expanduser()
+
+        if not path.is_absolute():
+            path = PROJECT_ROOT / path
+
+        return path.resolve()
+
+    # ========================================================
+    # KAGGLE ENVIRONMENT
+    # ========================================================
+
+    @staticmethod
+    def get_kaggle_env():
+
+        env = os.environ.copy()
+
+        # Preserve Kaggle OAuth authentication.
+        env.pop("KAGGLE_USERNAME", None)
+        env.pop("KAGGLE_KEY", None)
+
+        return env
+
+    # ========================================================
+    # VALIDATION
+    # ========================================================
+
+    def validate_configuration(self, action):
+
+        if action == "train":
+
+            kernel_id = self.train_kernel_id
+            kernel_dir = self.train_kernel_dir
+
+        elif action == "evaluate":
+
+            kernel_id = self.eval_kernel_id
+            kernel_dir = self.eval_kernel_dir
+
+            if not self.model_handle:
+                raise ValueError(
+                    "KAGGLE_MODEL_HANDLE is missing from .env."
+                )
+
+        else:
+            raise ValueError(f"Unknown action: {action}")
+
+        if not kernel_id:
+            raise ValueError(
+                f"KAGGLE_{action.upper()}_KERNEL_ID is missing."
+            )
+
+        if kernel_dir is None:
+            raise ValueError(
+                f"KAGGLE_{action.upper()}_KERNEL_DIR is missing."
+            )
+
+        if not kernel_dir.is_dir():
+            raise FileNotFoundError(
+                f"Kernel directory not found: {kernel_dir}"
+            )
+
+        if self.timeout <= 0 or self.poll_interval <= 0:
+            raise ValueError(
+                "Timeout and poll interval must be positive."
+            )
+
+        self.results_dir.mkdir(
+            parents=True,
+            exist_ok=True
+        )
+
+        return kernel_id, kernel_dir
+
+    # ========================================================
+    # KAGGLE CLI
+    # ========================================================
 
     def check_kaggle_cli(self):
-     """
-     Diagnose Kaggle CLI installation and authentication.
-     """
 
-     kaggle_path = shutil.which("kaggle")
-
-     if kaggle_path is None:
-        raise RuntimeError(
-            "Kaggle CLI is not installed. Run: pip install kaggle"
-        )
-
-     env = self.get_kaggle_env()
-
-     print("Kaggle CLI detected.")
-     print(f"Kaggle executable: {kaggle_path}")
-     print(f"Python executable: {sys.executable}")
-     print("Checking Kaggle authentication...")
-
-     result = subprocess.run(
-        ["kaggle", "kernels", "list"],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=60
-    )
-
-     print(f"Return code: {result.returncode}")
-     print(f"STDOUT:\n{result.stdout!r}")
-     print(f"STDERR:\n{result.stderr!r}")
-
-     if result.returncode != 0:
-        raise RuntimeError(
-            "Kaggle authentication or API request failed. "
-            "Check the diagnostic output above."
-        )
-
-     print("Kaggle authentication successful.")
-
-    def check_metadata(self):
-
-        metadata_file = self.kernel_dir / "kernel-metadata.json"
-
-        if not metadata_file.exists():
-            raise FileNotFoundError(
-                f"Missing metadata file: {metadata_file}"
+        if not self.kaggle_executable:
+            raise RuntimeError(
+                "Kaggle CLI not found in the active environment."
             )
 
-        with open(metadata_file, "r", encoding="utf-8") as file:
-            metadata = json.load(file)
-
-        if metadata.get("id") != self.kernel_id:
-            raise ValueError(
-                "Kernel ID does not match metadata."
-            )
-
-        code_file = self.kernel_dir / metadata["code_file"]
-
-        if not code_file.exists():
-            raise FileNotFoundError(
-                f"Kernel code not found: {code_file}"
-            )
-
-    def push_kernel(self):
-
-        print("\nUploading and starting Kaggle kernel...")
-
-        subprocess.run(
-            [
-                "kaggle",
-                "kernels",
-                "push",
-                "-p",
-                str(self.kernel_dir)
-            ],
-            cwd=PROJECT_ROOT,
-            env=self.get_kaggle_env(),
-            check=True
-        )
-
-        print("Kernel submitted successfully.")
-
-    def get_status(self):
+        print("Kaggle executable:", self.kaggle_executable)
+        print("Python executable:", sys.executable)
 
         result = subprocess.run(
             [
-                "kaggle",
+                self.kaggle_executable,
                 "kernels",
-                "status",
-                self.kernel_id
+                "list"
             ],
             cwd=PROJECT_ROOT,
             env=self.get_kaggle_env(),
             capture_output=True,
-            text=True
+            text=True,
+            timeout=60
+        )
+
+        if result.returncode != 0:
+            raise RuntimeError(
+                "Kaggle authentication failed:\n"
+                + result.stderr
+            )
+
+        print("Kaggle authentication successful.")
+
+    # ========================================================
+    # METADATA
+    # ========================================================
+
+    def check_metadata(self, kernel_id, kernel_dir):
+
+        metadata_file = (
+            kernel_dir / "kernel-metadata.json"
+        )
+
+        if not metadata_file.is_file():
+            raise FileNotFoundError(
+                f"Missing metadata: {metadata_file}"
+            )
+
+        with open(
+            metadata_file,
+            "r",
+            encoding="utf-8"
+        ) as file:
+            metadata = json.load(file)
+
+        if metadata.get("id") != kernel_id:
+            raise ValueError(
+                f"Kernel ID mismatch.\n"
+                f"Expected: {kernel_id}\n"
+                f"Found: {metadata.get('id')}"
+            )
+
+        code_file_name = metadata.get("code_file")
+
+        if not code_file_name:
+            raise ValueError(
+                "code_file is missing from kernel-metadata.json."
+            )
+
+        code_file = kernel_dir / code_file_name
+
+        if not code_file.is_file():
+            raise FileNotFoundError(
+                f"Kernel code not found: {code_file}"
+            )
+
+        print("Kernel metadata verified:", kernel_id)
+
+    # ========================================================
+    # PREPARE EVALUATION CONFIGURATION
+    # ========================================================
+
+    def prepare_evaluation_config(self, model_version):
+
+        if not str(model_version).strip():
+            raise ValueError("Model version cannot be empty.")
+
+        config = {
+            "model_handle": self.model_handle,
+            "model_version": str(model_version)
+        }
+
+        config_file = (
+            self.eval_kernel_dir / "evaluation_config.json"
+        )
+
+        with open(
+            config_file,
+            "w",
+            encoding="utf-8"
+        ) as file:
+            json.dump(
+                config,
+                file,
+                indent=4
+            )
+
+        print("Evaluation configuration:")
+        print(json.dumps(config, indent=4))
+
+        return config_file
+
+    # ========================================================
+    # PUSH KERNEL
+    # ========================================================
+
+    def push_kernel(self, kernel_id, kernel_dir):
+
+        print(f"\nSubmitting Kaggle kernel: {kernel_id}")
+
+        subprocess.run(
+            [
+                self.kaggle_executable,
+                "kernels",
+                "push",
+                "-p",
+                str(kernel_dir)
+            ],
+            cwd=PROJECT_ROOT,
+            env=self.get_kaggle_env(),
+            check=True,
+            timeout=1200
+        )
+
+        print("Kernel submitted successfully.")
+
+    # ========================================================
+    # GET KERNEL STATUS
+    # ========================================================
+
+    def get_status(self, kernel_id):
+
+        result = subprocess.run(
+            [
+                self.kaggle_executable,
+                "kernels",
+                "status",
+                kernel_id
+            ],
+            cwd=PROJECT_ROOT,
+            env=self.get_kaggle_env(),
+            capture_output=True,
+            text=True,
+            timeout=60
         )
 
         output = (
@@ -189,79 +357,389 @@ class KaggleRunner:
 
         if result.returncode != 0:
             raise RuntimeError(
-                f"Unable to retrieve Kaggle status:\n{output}"
+                f"Unable to retrieve status for {kernel_id}:\n"
+                f"{output}"
             )
 
-        print("Kaggle status:", output)
+        print(f"[{kernel_id}] {output}")
 
         return output.upper()
 
-    def wait_for_completion(self):
+    # ========================================================
+    # WAIT FOR COMPLETION
+    # ========================================================
 
-        print("\nWaiting for Kaggle training...")
+    def wait_for_completion(self, kernel_id):
+
+        print(f"\nWaiting for Kaggle kernel: {kernel_id}")
 
         start_time = time.monotonic()
 
         while True:
 
-            if time.monotonic() - start_time > self.timeout:
+            elapsed = time.monotonic() - start_time
+
+            if elapsed >= self.timeout:
                 raise TimeoutError(
-                    "Kaggle training exceeded the configured timeout."
+                    f"Kaggle kernel timed out: {kernel_id}"
                 )
 
-            status = self.get_status()
+            status = self.get_status(kernel_id)
 
-            if "COMPLETE" in status:
-                print("\nKaggle training completed.")
+            # Avoid matching INCOMPLETE as COMPLETE.
+            if re.search(r"(?<![A-Z])COMPLETE(?![A-Z])", status):
+                print("Kaggle execution completed.")
                 return
 
-            if any(
-                keyword in status
-                for keyword in ("ERROR", "FAILED", "CANCELLED")
+            if re.search(
+                r"(?<![A-Z])(ERROR|FAILED|CANCELLED|CANCELED)(?![A-Z])",
+                status
             ):
                 raise RuntimeError(
-                    f"Kaggle training failed:\n{status}"
+                    f"Kaggle execution failed:\n{status}"
                 )
 
             time.sleep(self.poll_interval)
 
-    def download_model(self):
+    # ========================================================
+    # DOWNLOAD KAGGLE OUTPUTS
+    # ========================================================
 
-        print("\nDownloading fine-tuned model...")
+    def download_outputs(self, kernel_id, execution_name):
 
-        return self.downloader.download_and_install(
-            env=self.get_kaggle_env()
+        timestamp = datetime.now().strftime(
+            "%Y%m%d_%H%M%S"
         )
 
-    def run(self):
+        output_dir = (
+            self.results_dir
+            / f"{execution_name}_{timestamp}"
+        )
 
-        print("=" * 60)
-        print("REMOTE KAGGLE FINE-TUNING")
-        print("=" * 60)
+        output_dir.mkdir(
+            parents=True,
+            exist_ok=False
+        )
+
+        print("\nDownloading Kaggle kernel outputs...")
+
+        subprocess.run(
+            [
+                self.kaggle_executable,
+                "kernels",
+                "output",
+                kernel_id,
+                "-p",
+                str(output_dir)
+            ],
+            cwd=PROJECT_ROOT,
+            env=self.get_kaggle_env(),
+            check=True,
+            timeout=1800
+        )
+
+        print("Outputs downloaded to:", output_dir)
+
+        return output_dir
+
+    # ========================================================
+    # FIND EXPORTED FILE
+    # ========================================================
+
+    @staticmethod
+    def find_output_file(output_dir, filename):
+
+        matches = list(
+            Path(output_dir).rglob(filename)
+        )
+
+        if not matches:
+            raise FileNotFoundError(
+                f"{filename} not found in Kaggle outputs."
+            )
+
+        if len(matches) > 1:
+            print(
+                f"Warning: multiple {filename} files found. "
+                f"Using: {matches[0]}"
+            )
+
+        return matches[0]
+
+    # ========================================================
+    # FLATTEN NUMERIC METRICS
+    # ========================================================
+
+    @staticmethod
+    def flatten_metrics(data, prefix=""):
+
+        result = {}
+
+        if not isinstance(data, dict):
+            return result
+
+        for key, value in data.items():
+
+            name = (
+                f"{prefix}.{key}"
+                if prefix
+                else str(key)
+            )
+
+            if isinstance(value, dict):
+                result.update(
+                    KaggleRunner.flatten_metrics(
+                        value,
+                        name
+                    )
+                )
+
+            elif isinstance(value, (int, float)) and not isinstance(
+                value, bool
+            ):
+                result[name[:250]] = float(value)
+
+        return result
+
+    # ========================================================
+    # IMPORT EVALUATION INTO LOCAL MLFLOW
+    # ========================================================
+
+    def import_evaluation_to_local_mlflow(
+        self,
+        output_dir,
+        model_version
+    ):
+
+        summary_file = self.find_output_file(
+            output_dir,
+            "evaluation_summary.json"
+        )
+
+        metrics_file = self.find_output_file(
+            output_dir,
+            "metrics.json"
+        )
+
+        predictions_file = self.find_output_file(
+            output_dir,
+            "predictions.csv"
+        )
+
+        with open(
+            summary_file,
+            "r",
+            encoding="utf-8"
+        ) as file:
+            summary = json.load(file)
+
+        metrics = self.flatten_metrics(
+            summary.get("metrics", {})
+        )
+
+        if not metrics:
+            raise ValueError(
+                "No numeric evaluation metrics found."
+            )
+
+        # Create local MLflow tracker.
+        local_tracker = MLflowTracker(
+            tracking_uri=self.local_mlflow_uri,
+            experiment_name=self.mlflow_experiment
+        )
+
+        run_name = f"Phi3-Evaluation-V{model_version}"
+
+        with local_tracker.start_run(run_name):
+
+            local_tracker.set_tags({
+                "stage": "evaluation",
+                "platform": "Kaggle",
+                "model_format": "PEFT-LoRA",
+                "model_version": str(model_version),
+                "remote_mlflow_run_id": str(
+                    summary.get("mlflow_run_id", "unknown")
+                )
+            })
+
+            local_tracker.log_params({
+                "model_handle": self.model_handle,
+                "model_version": str(model_version),
+                "evaluation_type": "test",
+                "test_examples": summary.get(
+                    "test_examples",
+                    0
+                )
+            })
+
+            # Log numeric metrics locally.
+            for key, value in metrics.items():
+                local_tracker.log_metrics({
+                    key: value
+                }, prefix="test.")
+
+            # Import the original evaluation report.
+            local_tracker.log_artifact(
+                str(summary_file)
+            )
+
+            local_tracker.log_artifact(
+                str(metrics_file)
+            )
+
+            local_tracker.log_artifact(
+                str(predictions_file)
+            )
+
+        print("\nEvaluation imported into local MLflow.")
+        print("Local experiment:", self.mlflow_experiment)
+        print("Model version:", model_version)
+        print("Metrics:", metrics)
+
+        return {
+            "summary": str(summary_file),
+            "metrics": str(metrics_file),
+            "predictions": str(predictions_file),
+            "local_mlflow_experiment": self.mlflow_experiment,
+            "model_version": str(model_version),
+            "metrics_values": metrics
+        }
+
+    # ========================================================
+    # TRAINING
+    # ========================================================
+
+    def run_training(self):
+
+        print("\n" + "=" * 65)
+        print("KAGGLE TRAINING EXECUTION")
+        print("=" * 65)
+
+        kernel_id, kernel_dir = (
+            self.validate_configuration("train")
+        )
 
         self.check_kaggle_cli()
-        self.check_metadata()
-        self.push_kernel()
-        self.wait_for_completion()
 
-        model_paths = self.download_model()
+        self.check_metadata(
+            kernel_id,
+            kernel_dir
+        )
 
-        print("\n" + "=" * 60)
-        print("REMOTE TRAINING PIPELINE COMPLETED")
-        print("=" * 60)
+        self.push_kernel(
+            kernel_id,
+            kernel_dir
+        )
 
-        print("Local GGUF:", model_paths["gguf_model"])
+        self.wait_for_completion(kernel_id)
 
-        return model_paths
+        print("\nTRAINING COMPLETED SUCCESSFULLY.")
+        print("The training kernel is responsible for:")
+        print("- Running train.py")
+        print("- Logging training and validation to MLflow")
+        print("- Publishing the LoRA adapter to Kaggle Models")
 
+        return {
+            "status": "completed",
+            "kernel_id": kernel_id,
+            "model_handle": self.model_handle
+        }
+
+    # ========================================================
+    # EVALUATION
+    # ========================================================
+
+    def run_evaluation(self, model_version):
+
+        print("\n" + "=" * 65)
+        print(f"KAGGLE EVALUATION - MODEL VERSION {model_version}")
+        print("=" * 65)
+
+        kernel_id, kernel_dir = (
+            self.validate_configuration("evaluate")
+        )
+
+        self.check_kaggle_cli()
+
+        # Write version configuration before pushing.
+        self.prepare_evaluation_config(model_version)
+
+        self.check_metadata(
+            kernel_id,
+            kernel_dir
+        )
+
+        self.push_kernel(
+            kernel_id,
+            kernel_dir
+        )
+
+        self.wait_for_completion(kernel_id)
+
+        # Download evaluation outputs.
+        output_dir = self.download_outputs(
+            kernel_id,
+            f"evaluation_v{model_version}"
+        )
+
+        # Import evaluation results into Windows MLflow.
+        local_result = self.import_evaluation_to_local_mlflow(
+            output_dir=output_dir,
+            model_version=model_version
+        )
+
+        print("\n" + "=" * 65)
+        print("EVALUATION PIPELINE COMPLETED")
+        print("=" * 65)
+
+        return {
+            "status": "completed",
+            "kernel_id": kernel_id,
+            "output_dir": str(output_dir),
+            **local_result
+        }
+
+
+# ============================================================
+# COMMAND LINE
+# ============================================================
 
 if __name__ == "__main__":
 
-    # All configuration is loaded from .env
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Kaggle training and evaluation orchestrator"
+    )
+
+    parser.add_argument(
+        "action",
+        choices=["train", "evaluate"]
+    )
+
+    parser.add_argument(
+        "--model-version",
+        type=str
+    )
+
+    args = parser.parse_args()
+
     runner = KaggleRunner()
 
-    result = runner.run()
+    if args.action == "train":
+
+        result = runner.run_training()
+
+    else:
+
+        if not args.model_version:
+            parser.error(
+                "--model-version is required for evaluation."
+            )
+
+        result = runner.run_evaluation(
+            args.model_version
+        )
 
     print("\nFinal result:")
-    print(result)
-
+    print(json.dumps(result, indent=4, default=str))

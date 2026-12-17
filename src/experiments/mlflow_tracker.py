@@ -12,18 +12,22 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 class MLflowTracker:
 
-    def __init__(self):
+    def __init__(self,
+    tracking_uri=None,
+    experiment_name=None):
         # Build an absolute SQLite database path
-        database_path = PROJECT_ROOT / "mlflow.db"
-        tracking_uri = f"sqlite:///{database_path.as_posix()}"
+        if tracking_uri is None:
+         database_path = PROJECT_ROOT / "mlflow.db"
+         tracking_uri = f"sqlite:///{database_path.as_posix()}"
+
 
         # Configure MLflow
         mlflow.set_tracking_uri(tracking_uri)
 
-        self.experiment_name = os.getenv(
+        self.experiment_name = ( experiment_name or os.getenv(
             "MLFLOW_EXPERIMENT_NAME",
             "phi3-product-extractor"
-        )
+        ))
 
         mlflow.set_experiment(self.experiment_name)
 

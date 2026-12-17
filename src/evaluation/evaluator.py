@@ -13,22 +13,32 @@ class ModelEvaluator:
 
     def __init__(
         self,
-        model,
-        tokenizer,
-        max_new_tokens=512
+        model_handle=None,
+        model_version=None,
+        max_new_tokens=None
     ):
-        if model is None or tokenizer is None:
-            raise ValueError("Model and tokenizer are required.")
 
-        self.model = model
-        self.tokenizer = tokenizer
-        self.model_name = getattr(
-            EvaluationConfig,
-            "MODEL_NAME",
-            "fine-tuned-model"
+        self.model_name = EvaluationConfig.MODEL_NAME
+
+        self.model_handle = (
+            model_handle
+            or EvaluationConfig.KAGGLE_MODEL_HANDLE
         )
+
+        self.model_version = str(
+            model_version
+            or EvaluationConfig.MODEL_VERSION
+        )
+
         self.temperature = EvaluationConfig.TEMPERATURE
-        self.max_new_tokens = max_new_tokens
+
+        self.max_new_tokens = (
+            max_new_tokens
+            or EvaluationConfig.MAX_NEW_TOKENS
+        )
+
+        if not self.model_handle:
+            raise ValueError("KAGGLE_MODEL_HANDLE is missing.")
 
         # Activate optimized inference mode
         from unsloth import FastLanguageModel

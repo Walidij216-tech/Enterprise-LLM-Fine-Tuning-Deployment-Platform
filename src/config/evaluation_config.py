@@ -22,6 +22,10 @@ class EvaluationConfig:
         if field.strip()
     ]
 
+    KAGGLE_MODEL_HANDLE = os.getenv("KAGGLE_MODEL_HANDLE")
+
+
+    
     MODEL_NAME = os.getenv(
         "EVALUATION_MODEL",
         "product-extractor"
