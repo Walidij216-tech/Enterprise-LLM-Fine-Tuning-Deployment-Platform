@@ -21,10 +21,22 @@ def main():
     PROJECT_ROOT = Path(__file__).resolve().parents[2]
     load_dotenv(PROJECT_ROOT / ".env")
 
-    dataset_path = os.getenv("TEST_DATASET_PATH")
+    dataset_path = os.getenv(
+    "TEST_DATASET_PATH",
+    "src/data/split/test.json"
+        )
 
-    if not dataset_path:
-        raise ValueError("TEST_DATASET_PATH is missing from .env")
+    dataset_path = Path(dataset_path)
+
+    if not dataset_path.is_absolute():
+     dataset_path = PROJECT_ROOT / dataset_path
+
+    if not dataset_path.is_file():
+     raise FileNotFoundError(
+        f"Test dataset not found: {dataset_path}"
+    )
+
+    print(f"Test dataset: {dataset_path}")
 
     print("Starting evaluation...")
 

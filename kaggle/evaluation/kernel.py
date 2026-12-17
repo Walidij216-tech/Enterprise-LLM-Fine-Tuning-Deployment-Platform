@@ -25,6 +25,10 @@ version = str(EVALUATION_CONFIG["model_version"])
 os.environ["EVALUATION_MODEL_VERSION"] = version
 os.environ["MODEL_VERSION"] = version
 
+os.environ["TEST_DATASET_PATH"] = (
+    "src/data/split/test.json"
+)
+
 os.environ["KAGGLE_EXPORT_DIR"] = (
     "/kaggle/working/kaggle_export"
 )
