@@ -279,33 +279,99 @@ class KaggleRunner:
 
     def prepare_evaluation_config(self, model_version):
 
-        if not str(model_version).strip():
-            raise ValueError("Model version cannot be empty.")
+     if not str(model_version).strip():
+        raise ValueError("Model version cannot be empty.")
 
-        config = {
-            "model_handle": self.model_handle,
-            "model_version": str(model_version)
-        }
+     config = {
+        "model_handle": self.model_handle,
+        "model_version": str(model_version)
+    }
 
-        config_file = (
-            self.eval_kernel_dir / "evaluation_config.json"
+     # 1. Save configuration locally for traceability
+     config_file = self.eval_kernel_dir / "evaluation_config.json"
+
+     with open(config_file, "w", encoding="utf-8") as file:
+        json.dump(config, file, indent=4)
+
+     # 2. Read Kaggle kernel metadata
+     metadata_file = self.eval_kernel_dir / "kernel-metadata.json"
+
+     with open(metadata_file, "r", encoding="utf-8") as file:
+        metadata = json.load(file)
+
+     original_code_file = metadata["code_file"]
+
+     # 3. Read original kernel.py
+     kernel_file = self.eval_kernel_dir / original_code_file
+
+     with open(kernel_file, "r", encoding="utf-8") as file:
+        kernel_code = file.read()
+
+     marker = "# __EVALUATION_CONFIG_PLACEHOLDER__"
+
+     if kernel_code.count(marker) != 1:
+        raise ValueError(
+            "Expected exactly one evaluation configuration placeholder."
         )
 
-        with open(
-            config_file,
-            "w",
-            encoding="utf-8"
-        ) as file:
-            json.dump(
-                config,
-                file,
-                indent=4
-            )
+     # 4. Inject configuration directly into Python code
+     injected_config = (
+        "EVALUATION_CONFIG = "
+        + json.dumps(config, indent=4)
+    )
 
-        print("Evaluation configuration:")
-        print(json.dumps(config, indent=4))
+     generated_code = kernel_code.replace(
+        marker,
+        injected_config
+    )
 
-        return config_file
+     # 5. Generate temporary Python script
+     generated_file = self.eval_kernel_dir / "kernel_generated.py"
+
+     with open(generated_file, "w", encoding="utf-8") as file:
+        file.write(generated_code)
+
+     # 6. Save original metadata state for restoration
+     self._original_code_file = original_code_file
+     self._metadata_file = metadata_file
+     self._generated_file = generated_file
+
+     metadata["code_file"] = generated_file.name
+
+     with open(metadata_file, "w", encoding="utf-8") as file:
+        json.dump(metadata, file, indent=4)
+
+     print("Evaluation configuration injected:")
+     print(json.dumps(config, indent=4))
+
+     return generated_file
+
+
+
+
+    def restore_evaluation_metadata(self):
+
+     if not hasattr(self, "_metadata_file"):
+        return
+
+     try:
+        with open(self._metadata_file, "r", encoding="utf-8") as file:
+            metadata = json.load(file)
+
+        metadata["code_file"] = self._original_code_file
+
+        with open(self._metadata_file, "w", encoding="utf-8") as file:
+            json.dump(metadata, file, indent=4)
+
+        print("Original Kaggle metadata restored.")
+
+     finally:
+        if self._generated_file.exists():
+            self._generated_file.unlink()
+
+        del self._original_code_file
+        del self._metadata_file
+        del self._generated_file
 
     # ========================================================
     # PUSH KERNEL
@@ -655,38 +721,31 @@ class KaggleRunner:
         print(f"KAGGLE EVALUATION - MODEL VERSION {model_version}")
         print("=" * 65)
 
-        kernel_id, kernel_dir = (
-            self.validate_configuration("evaluate")
-        )
+        kernel_id, kernel_dir = self.validate_configuration("evaluate")
 
         self.check_kaggle_cli()
 
-        # Write version configuration before pushing.
         self.prepare_evaluation_config(model_version)
 
-        self.check_metadata(
-            kernel_id,
-            kernel_dir
-        )
+        try:
+         self.check_metadata(kernel_id, kernel_dir)
 
-        self.push_kernel(
-            kernel_id,
-            kernel_dir
-        )
+         self.push_kernel(kernel_id, kernel_dir)
+
+        finally:
+         self.restore_evaluation_metadata()
 
         self.wait_for_completion(kernel_id)
 
-        # Download evaluation outputs.
         output_dir = self.download_outputs(
-            kernel_id,
-            f"evaluation_v{model_version}"
-        )
+         kernel_id,
+         f"evaluation_v{model_version}"
+         )
 
-        # Import evaluation results into Windows MLflow.
         local_result = self.import_evaluation_to_local_mlflow(
-            output_dir=output_dir,
-            model_version=model_version
-        )
+        output_dir=output_dir,
+        model_version=model_version
+            )
 
         print("\n" + "=" * 65)
         print("EVALUATION PIPELINE COMPLETED")

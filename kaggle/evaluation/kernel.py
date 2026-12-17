@@ -5,25 +5,30 @@ import subprocess
 
 from pathlib import Path
 
-# Configuration transmise par KaggleRunner
-config_path = Path(__file__).resolve().parent / "evaluation_config.json"
 
-if not config_path.is_file():
-    raise FileNotFoundError(
-        f"Evaluation configuration not found: {config_path}"
+# Configuration injectée automatiquement par KaggleRunner
+EVALUATION_CONFIG = None
+
+# __EVALUATION_CONFIG_PLACEHOLDER__
+
+if "EVALUATION_CONFIG" not in globals():
+    raise RuntimeError(
+        "Evaluation configuration was not injected by KaggleRunner."
     )
 
-with open(config_path, "r", encoding="utf-8") as file:
-    config = json.load(file)
+os.environ["KAGGLE_MODEL_HANDLE"] = (
+    EVALUATION_CONFIG["model_handle"]
+)
 
-os.environ["KAGGLE_MODEL_HANDLE"] = config["model_handle"]
-os.environ["KAGGLE_MODEL_VERSION"] = str(config["model_version"])
+version = str(EVALUATION_CONFIG["model_version"])
+
+os.environ["EVALUATION_MODEL_VERSION"] = version
+os.environ["MODEL_VERSION"] = version
 
 os.environ["KAGGLE_EXPORT_DIR"] = (
     "/kaggle/working/kaggle_export"
 )
 
-# Le projet doit avoir été cloné et les dépendances installées
 project_dir = Path(
     "/kaggle/working/Enterprise-LLM-Fine-Tuning-Deployment-Platform"
 )
