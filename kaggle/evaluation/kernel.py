@@ -69,6 +69,26 @@ os.chdir(project_dir)
 
 print(f"Project directory: {Path.cwd()}")
 
+# --------------------------------------------------------
+# Install evaluation dependencies
+# --------------------------------------------------------
+
+print("Installing evaluation dependencies...")
+
+subprocess.run(
+    [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "mlflow",
+        "python-dotenv"
+    ],
+    check=True
+)
+
+print("Evaluation dependencies installed.")
+
 subprocess.run(
     [
         sys.executable,
