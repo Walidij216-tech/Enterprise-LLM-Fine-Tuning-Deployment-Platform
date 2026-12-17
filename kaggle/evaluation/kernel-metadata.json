@@ -1,7 +1,7 @@
 
 {
     "id": "walidjbeli/phi3-evaluation",
-    "title": "Phi3 Fine Tuning",
+    "title": "phi3-evaluation",
     "code_file": "kernel.py",
     "language": "python",
     "kernel_type": "script",
