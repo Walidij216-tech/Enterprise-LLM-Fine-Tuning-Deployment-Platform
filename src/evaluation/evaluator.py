@@ -27,7 +27,7 @@ class ModelEvaluator:
 
         self.model_version = str(
             model_version
-            or EvaluationConfig.MODEL_VERSION
+            or EvaluationConfig.KAGGLE_MODEL_VERSION
         )
 
         self.temperature = EvaluationConfig.TEMPERATURE
