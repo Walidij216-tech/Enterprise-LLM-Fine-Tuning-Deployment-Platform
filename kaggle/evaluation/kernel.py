@@ -29,11 +29,45 @@ os.environ["KAGGLE_EXPORT_DIR"] = (
     "/kaggle/working/kaggle_export"
 )
 
+# --------------------------------------------------------
+# Clone project repository
+# --------------------------------------------------------
+
 project_dir = Path(
     "/kaggle/working/Enterprise-LLM-Fine-Tuning-Deployment-Platform"
 )
 
+repo_url = (
+    "https://github.com/Walidij216-tech/"
+    "Enterprise-LLM-Fine-Tuning-Deployment-Platform.git"
+)
+
+if not project_dir.exists():
+
+    print("Cloning project repository...")
+
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "--depth",
+            "1",
+            repo_url,
+            str(project_dir)
+        ],
+        check=True
+    )
+
+else:
+    print("Project repository already exists.")
+
+# --------------------------------------------------------
+# Move to project directory
+# --------------------------------------------------------
+
 os.chdir(project_dir)
+
+print(f"Project directory: {Path.cwd()}")
 
 subprocess.run(
     [
