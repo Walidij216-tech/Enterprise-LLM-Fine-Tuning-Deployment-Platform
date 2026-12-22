@@ -142,33 +142,39 @@ class KaggleEvaluationPipeline:
     # --------------------------------------------------------
 
     @staticmethod
+
     def run_command(command, cwd=None):
 
-       print(
-        "\nExecuting:",
-        " ".join(map(str, command)),
-        flush=True
-    )
+      print("\n" + "=" * 70, flush=True)
+      print("EXECUTING SUBPROCESS", flush=True)
+      print("COMMAND:", command, flush=True)
+      print("CWD:", cwd, flush=True)
+      print("=" * 70, flush=True)
 
-       result = subprocess.run(
+      result = subprocess.run(
         command,
         cwd=cwd,
         text=True,
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        check=False
+        stderr=subprocess.PIPE,
+        check=False,
+        env={**os.environ, "PYTHONUNBUFFERED": "1"}
     )
 
-       if result.stdout:
-          print("\n[COMMAND OUTPUT]")
-          print(result.stdout, flush=True)
+      print("\nRETURN CODE:", result.returncode, flush=True)
 
-       if result.returncode != 0:
-         raise RuntimeError(
+      print("\n[STDOUT]")
+      print(repr(result.stdout), flush=True)
+
+      print("\n[STDERR]")
+      print(repr(result.stderr), flush=True)
+
+      if result.returncode != 0:
+        raise RuntimeError(
             f"Command failed with exit code {result.returncode}"
         )
 
-       return result
+      return result
 
     # --------------------------------------------------------
     # STEP 1: Clone project
