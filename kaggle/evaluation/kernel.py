@@ -159,6 +159,14 @@ class KaggleEvaluationPipeline:
             check=False
         )
 
+        if result.stdout:
+         print("\n[COMMAND STDOUT]")
+         print(result.stdout)
+
+        if result.stderr:
+         print("\n[COMMAND STDERR]")
+         print(result.stderr)
+
         if result.returncode != 0:
             raise RuntimeError(
                 f"Command failed with exit code {result.returncode}"
