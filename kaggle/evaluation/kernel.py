@@ -312,6 +312,18 @@ class KaggleEvaluationPipeline:
     # STEP 5: Run evaluation
     # --------------------------------------------------------
 
+    print("\n===== KAGGLE INPUT DIRECTORIES =====")
+
+
+
+    for root, dirs, files in os.walk("/kaggle/input"):
+     print(root)
+     if root.count(os.sep) > 5:
+        dirs[:] = []
+
+    print("===== END INPUT DIRECTORIES =====")
+   
+   
     def evaluate_model(self):
 
         print("\n[5/6] STARTING MODEL EVALUATION")
