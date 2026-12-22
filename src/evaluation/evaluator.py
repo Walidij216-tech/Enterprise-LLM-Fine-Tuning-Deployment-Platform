@@ -1,14 +1,22 @@
 
 import json
 import torch
+import kagglehub
+
+from pathlib import Path
+
+from peft import PeftModel
+from transformers import AutoTokenizer
+
+from unsloth import FastLanguageModel
 
 from src.config.evaluation_config import EvaluationConfig
 
 
 class ModelEvaluator:
     """
-    Evaluate a fine-tuned model directly with Transformers/Unsloth.
-    
+    Evaluate a Kaggle-hosted LoRA adapter using
+    the original Phi-3 base model and Unsloth.
     """
 
     def __init__(
@@ -18,7 +26,9 @@ class ModelEvaluator:
         max_new_tokens=None
     ):
 
-        self.model_name = EvaluationConfig.MODEL_NAME
+        # ----------------------------------------------------
+        # 1. Configuration
+        # ----------------------------------------------------
 
         self.model_handle = (
             model_handle
@@ -37,32 +47,181 @@ class ModelEvaluator:
             or EvaluationConfig.MAX_NEW_TOKENS
         )
 
+        self.max_seq_length = 2048
+
+        # Base model used during fine-tuning
+        self.base_model_name = (
+            "unsloth/Phi-3-mini-4k-instruct-bnb-4bit"
+        )
+
         if not self.model_handle:
-            raise ValueError("KAGGLE_MODEL_HANDLE is missing.")
+            raise ValueError(
+                "KAGGLE_MODEL_HANDLE is missing."
+            )
+
+        if not self.model_version:
+            raise ValueError(
+                "KAGGLE_MODEL_VERSION is missing."
+            )
+
+        self.model = None
+        self.tokenizer = None
+        self.adapter_path = None
+
+        # ----------------------------------------------------
+        # 2. Load Kaggle adapter and base model
+        # ----------------------------------------------------
+
+        self.load_model()
+
+    # --------------------------------------------------------
+    # LOAD MODEL
+    # --------------------------------------------------------
+
+    def load_model(self):
+
+        print("\n" + "=" * 60)
+        print("LOADING KAGGLE LORA MODEL")
+        print("=" * 60)
+
+        print("Model handle:", self.model_handle)
+        print("Model version:", self.model_version)
+
+        # ----------------------------------------------------
+        # STEP 1: Download selected Kaggle Model version
+        # ----------------------------------------------------
+
+        print("\n[1/4] Downloading LoRA adapter from Kaggle Models...")
+
+        versioned_handle = (
+            f"{self.model_handle}/{self.model_version}"
+        )
+
+        self.adapter_path = Path(
+            kagglehub.model_download(versioned_handle)
+        )
+
+        print("Adapter downloaded:", self.adapter_path)
+
+        # Verify adapter files
+        adapter_config = (
+            self.adapter_path / "adapter_config.json"
+        )
+
+        if not adapter_config.is_file():
+            raise FileNotFoundError(
+                f"adapter_config.json not found: {adapter_config}"
+            )
+
+        adapter_weights = list(
+            self.adapter_path.glob("adapter_model.*")
+        )
+
+        if not adapter_weights:
+            raise FileNotFoundError(
+                "LoRA adapter weights were not found."
+            )
+
+        # ----------------------------------------------------
+        # STEP 2: Read adapter metadata
+        # ----------------------------------------------------
+
+        print("\n[2/4] Reading adapter metadata...")
+
+        metadata_path = (
+            self.adapter_path / "metadata.json"
+        )
+
+        if metadata_path.is_file():
+
+            with open(
+                metadata_path,
+                "r",
+                encoding="utf-8"
+            ) as file:
+
+                metadata = json.load(file)
+
+            self.base_model_name = metadata.get(
+                "base_model",
+                self.base_model_name
+            )
+
+        print("Base model:", self.base_model_name)
+
+        # ----------------------------------------------------
+        # STEP 3: Load base model and tokenizer
+        # ----------------------------------------------------
+
+        print("\n[3/4] Loading Phi-3 base model...")
+
+        self.model, self.tokenizer = (
+            FastLanguageModel.from_pretrained(
+                model_name=self.base_model_name,
+                max_seq_length=self.max_seq_length,
+                dtype=None,
+                load_in_4bit=True
+            )
+        )
+
+        print("Base model loaded successfully.")
+
+        # ----------------------------------------------------
+        # STEP 4: Apply LoRA adapter
+        # ----------------------------------------------------
+
+        print("\n[4/4] Applying LoRA adapter...")
+
+        self.model = PeftModel.from_pretrained(
+            self.model,
+            str(self.adapter_path),
+            is_trainable=False
+        )
+
+        # Load the tokenizer saved with the adapter
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            str(self.adapter_path)
+        )
+
+        if self.tokenizer.pad_token is None:
+            self.tokenizer.pad_token = (
+                self.tokenizer.eos_token
+            )
 
         # Activate optimized inference mode
-        from unsloth import FastLanguageModel
         FastLanguageModel.for_inference(self.model)
+
+        self.model.eval()
+
+        print("\nLoRA model loaded successfully.")
+        print("Kaggle model version:", self.model_version)
+
+        print("=" * 60)
+
+    # --------------------------------------------------------
+    # BUILD PROMPT
+    # --------------------------------------------------------
 
     @staticmethod
     def build_prompt(html_input):
-        """
-        Keep the same prompt prefix used during training.
-        """
+
         return (
             f"### Input: {html_input}\n"
             "### Output:"
         )
 
+    # --------------------------------------------------------
+    # PARSE RESPONSE
+    # --------------------------------------------------------
+
     @staticmethod
     def parse_response(response_text):
-        """
-        Extract a JSON object from the generated response.
-        """
+
         if not response_text:
             return {}, False
 
         try:
+
             parsed = json.loads(response_text.strip())
 
             if isinstance(parsed, dict):
@@ -71,12 +230,13 @@ class ModelEvaluator:
         except (json.JSONDecodeError, TypeError):
             pass
 
-        # Fallback: find the first JSON object in the response
         try:
+
             start = response_text.find("{")
             end = response_text.rfind("}")
 
             if start != -1 and end > start:
+
                 parsed = json.loads(
                     response_text[start:end + 1]
                 )
@@ -89,20 +249,24 @@ class ModelEvaluator:
 
         return {}, False
 
+    # --------------------------------------------------------
+    # PREDICT
+    # --------------------------------------------------------
+
     def predict(self, html_input):
-        """
-        Generate one prediction locally in the Kaggle GPU runtime.
-        """
+
         prompt = self.build_prompt(html_input)
 
         try:
+
             inputs = self.tokenizer(
                 prompt,
                 return_tensors="pt"
             )
 
             input_device = (
-                self.model.get_input_embeddings().weight.device
+                self.model.get_input_embeddings()
+                .weight.device
             )
 
             inputs = {
@@ -120,20 +284,24 @@ class ModelEvaluator:
             }
 
             if temperature > 0:
+
                 generation_args.update({
                     "do_sample": True,
                     "temperature": temperature
                 })
+
             else:
+
                 generation_args["do_sample"] = False
 
             with torch.inference_mode():
+
                 generated = self.model.generate(
                     **inputs,
                     **generation_args
                 )
 
-            # Remove prompt tokens from generated sequence
+            # Remove prompt tokens
             prompt_length = inputs["input_ids"].shape[1]
 
             generated_tokens = generated[
@@ -146,8 +314,8 @@ class ModelEvaluator:
                 skip_special_tokens=True
             ).strip()
 
-            parsed_output, json_valid = self.parse_response(
-                raw_output
+            parsed_output, json_valid = (
+                self.parse_response(raw_output)
             )
 
             return {
@@ -158,6 +326,7 @@ class ModelEvaluator:
             }
 
         except Exception as error:
+
             return {
                 "output": {},
                 "raw_output": "",
@@ -165,10 +334,12 @@ class ModelEvaluator:
                 "error": str(error)
             }
 
+    # --------------------------------------------------------
+    # EVALUATE DATASET
+    # --------------------------------------------------------
+
     def evaluate_dataset(self, test_dataset):
-        """
-        Generate predictions for all test examples.
-        """
+
         predictions = []
 
         for index, example in enumerate(test_dataset):
@@ -178,12 +349,16 @@ class ModelEvaluator:
                 f"{index + 1}/{len(test_dataset)}"
             )
 
-            prediction = self.predict(example["input"])
+            prediction = self.predict(
+                example["input"]
+            )
 
             prediction["example_id"] = index + 1
+
             predictions.append(prediction)
 
         return predictions
+
 
 
 
