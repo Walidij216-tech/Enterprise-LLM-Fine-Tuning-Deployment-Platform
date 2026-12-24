@@ -285,9 +285,15 @@ class KaggleEvaluationPipeline:
      # Variable réellement utilisée dans ton .env
      os.environ["KAGGLE_MODEL_VERSION"] = model_version
 
-     os.environ["KAGGLE_EXPORT_DIR"] = str(
-        self.config.export_dir
-    )
+     os.environ["EVALUATION_OUTPUT_DIR"] = str(
+    self.config.export_dir
+                  )
+
+     print(
+     "EVALUATION_OUTPUT_DIR:",
+     os.environ["EVALUATION_OUTPUT_DIR"],
+     flush=True
+ )
 
      os.environ["MLFLOW_TRACKING_URI"] = (
         self.config.mlflow_tracking_uri
