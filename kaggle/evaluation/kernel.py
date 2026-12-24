@@ -51,7 +51,7 @@ class KaggleEvaluationConfig:
 
     export_dir: Path = Path(
         os.getenv(
-            "KAGGLE_EXPORT_DIR",
+            "EVALUATION_OUTPUT_DIR",
             "/kaggle/working/kaggle_export"
         )
     )
@@ -441,3 +441,8 @@ if __name__ == "__main__":
 
     print("\nEvaluation result:")
     print(result)
+
+
+'''
+/kaggle/input/models/walidjbeli/phi3-product-extractor/pytorch
+'''
