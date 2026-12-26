@@ -118,7 +118,7 @@ def main():
            metrics=metrics,
            predictions=predictions,
            test_dataset=test_dataset,
-           model_version=os.getenv("MODEL_VERSION", "unknown")
+           model_version=EvaluationConfig.KAGGLE_MODEL_VERSION
                  )
         
 

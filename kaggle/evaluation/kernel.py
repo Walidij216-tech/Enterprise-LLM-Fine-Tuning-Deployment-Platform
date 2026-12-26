@@ -2,7 +2,7 @@
 import os
 import sys
 import subprocess
-
+import shutil
 from pathlib import Path
 from dataclasses import dataclass
 
@@ -374,6 +374,30 @@ class KaggleEvaluationPipeline:
 
         print("All evaluation outputs verified successfully.")
 
+
+    def cleanup_working_directory(self):
+
+     print("\n[CLEANUP] Removing unnecessary Kaggle outputs")
+
+     working_dir = Path("/kaggle/working")
+     export_dir = self.config.export_dir.resolve()
+
+     for item in working_dir.iterdir():
+
+        # Preserve evaluation results
+        if item.resolve() == export_dir:
+            continue
+
+        print("Removing:", item)
+
+        if item.is_dir():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+
+    print("Cleanup completed.")
+    print("Preserved:", export_dir)
+
     # --------------------------------------------------------
     # MAIN PIPELINE
     # --------------------------------------------------------
@@ -405,6 +429,8 @@ class KaggleEvaluationPipeline:
         self.evaluate_model()
 
         self.verify_outputs()
+        # 7. Cleanup unnecessary files
+        self.cleanup_working_directory()
 
         print("\n" + "=" * 65)
         print("KAGGLE EVALUATION PIPELINE COMPLETED SUCCESSFULLY")
