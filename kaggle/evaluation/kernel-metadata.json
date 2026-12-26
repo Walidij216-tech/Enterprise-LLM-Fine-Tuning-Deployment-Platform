@@ -5,7 +5,8 @@
     "language": "python",
     "kernel_type": "script",
     "is_private": true,
-    "enable_gpu": false,
+    "enable_gpu": true,
+    "machine_shape": "NvidiaL4",
     "enable_internet": true,
     "dataset_sources": [
         "walidjbeli/json-extraction-dataset"
