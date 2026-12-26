@@ -6,7 +6,7 @@
     "kernel_type": "script",
     "is_private": true,
     "enable_gpu": true,
-    "machine_shape": "TPU v5e-8",
+    "machine_shape": "TpuV5E8",
     "enable_internet": true,
     "dataset_sources": [
         "walidjbeli/json-extraction-dataset"
