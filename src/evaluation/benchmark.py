@@ -105,7 +105,9 @@ class Benchmark:
         metrics,
         predictions,
         test_dataset,
-        model_version
+        model_version,
+        adapter_source="kaggle",
+        base_model_name=None
     ):
 
         # 1. Save evaluation results
@@ -126,17 +128,18 @@ class Benchmark:
 
         # 3. Create evaluation summary
         summary = {
-            "execution_type": "evaluation",
-            "model_version": str(model_version),
-            "mlflow_run_id": active_run.info.run_id,
-            "test_examples": len(test_dataset),
-            "metrics": metrics,
-            "files": {
-                "metrics": metrics_file.name,
-                "predictions": predictions_file.name
-            }
-        }
-
+         "execution_type": "evaluation",
+         "model_version": str(model_version),
+         "adapter_source": adapter_source,
+         "base_model": base_model_name,
+         "mlflow_run_id": active_run.info.run_id,
+         "test_examples": len(test_dataset),
+         "metrics": metrics,
+         "files": {
+        "metrics": metrics_file.name,
+        "predictions": predictions_file.name
+    }
+}
         summary_file = self.output_dir / "evaluation_summary.json"
 
         with open(summary_file, "w", encoding="utf-8") as file:

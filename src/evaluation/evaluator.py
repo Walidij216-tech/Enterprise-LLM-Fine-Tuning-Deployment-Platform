@@ -1,7 +1,6 @@
 
 import json
 import torch
-import kagglehub
 
 from pathlib import Path
 
@@ -15,15 +14,20 @@ from src.config.evaluation_config import EvaluationConfig
 
 class ModelEvaluator:
     """
-    Evaluate a Kaggle-hosted LoRA adapter using
-    the original Phi-3 base model and Unsloth.
+    Evaluate a LoRA adapter using the original Phi-3
+    base model and Unsloth.
+
+    The adapter can be loaded from:
+    - Kaggle Models (specific version)
+    - A local directory (Colab or local machine)
     """
 
     def __init__(
         self,
         model_handle=None,
         model_version=None,
-        max_new_tokens=None
+        max_new_tokens=None,
+        adapter_path=None
     ):
 
         # ----------------------------------------------------
@@ -35,41 +39,67 @@ class ModelEvaluator:
             or EvaluationConfig.KAGGLE_MODEL_HANDLE
         )
 
-        self.model_version = str(
+        configured_version = (
             model_version
             or EvaluationConfig.KAGGLE_MODEL_VERSION
+        )
+
+        self.model_version = (
+            str(configured_version)
+            if configured_version is not None
+            else None
         )
 
         self.temperature = EvaluationConfig.TEMPERATURE
 
         self.max_new_tokens = (
             max_new_tokens
-            or EvaluationConfig.MAX_NEW_TOKENS
+            if max_new_tokens is not None
+            else EvaluationConfig.MAX_NEW_TOKENS
         )
 
-        self.max_seq_length = 2048
+        self.max_seq_length = EvaluationConfig.MAX_SEQ_LENGTH
 
         # Base model used during fine-tuning
-        self.base_model_name = (
-            "unsloth/Phi-3-mini-4k-instruct-bnb-4bit"
-        )
+        self.base_model_name = EvaluationConfig.BASE_MODEL_NAME
+        # Optional local adapter directory
+        local_adapter = (
+           adapter_path
+           if adapter_path is not None
+           else EvaluationConfig.ADAPTER_PATH
+             )
 
-        if not self.model_handle:
-            raise ValueError(
-                "KAGGLE_MODEL_HANDLE is missing."
-            )
+        self.adapter_path = (
+           Path(local_adapter).expanduser()
+          if local_adapter
+          else None
+)
+       
+        # Kaggle information is mandatory only when
+        # the adapter is not provided locally.
+        if self.adapter_path is None:
 
-        if not self.model_version:
-            raise ValueError(
-                "KAGGLE_MODEL_VERSION is missing."
-            )
+            if not self.model_handle:
+                raise ValueError(
+                    "KAGGLE_MODEL_HANDLE is missing."
+                )
+
+            if not self.model_version:
+                raise ValueError(
+                    "KAGGLE_MODEL_VERSION is missing."
+                )
+
+        self.adapter_source = (
+           "local"
+           if self.adapter_path is not None
+           else "kaggle"
+                              )
 
         self.model = None
         self.tokenizer = None
-        self.adapter_path = None
 
         # ----------------------------------------------------
-        # 2. Load Kaggle adapter and base model
+        # 2. Load adapter and base model
         # ----------------------------------------------------
 
         self.load_model()
@@ -81,29 +111,53 @@ class ModelEvaluator:
     def load_model(self):
 
         print("\n" + "=" * 60)
-        print("LOADING KAGGLE LORA MODEL")
+        print("LOADING LORA MODEL")
         print("=" * 60)
 
-        print("Model handle:", self.model_handle)
-        print("Model version:", self.model_version)
-
         # ----------------------------------------------------
-        # STEP 1: Download selected Kaggle Model version
+        # STEP 1: Load adapter
         # ----------------------------------------------------
 
-        print("\n[1/4] Downloading LoRA adapter from Kaggle Models...")
+        if self.adapter_path is not None:
 
-        versioned_handle = (
-            f"{self.model_handle}/{self.model_version}"
-        )
+            print("\n[1/4] Loading local LoRA adapter...")
 
-        self.adapter_path = Path(
-            kagglehub.model_download(versioned_handle)
-        )
+            self.adapter_path = self.adapter_path.resolve()
 
-        print("Adapter downloaded:", self.adapter_path)
+            if not self.adapter_path.is_dir():
+                raise FileNotFoundError(
+                    f"Adapter directory not found: "
+                    f"{self.adapter_path}"
+                )
 
+            print("Adapter source: LOCAL")
+            print("Adapter path:", self.adapter_path)
+
+        else:
+
+            print("\n[1/4] Downloading LoRA adapter from Kaggle...")
+
+            print("Model handle:", self.model_handle)
+            print("Model version:", self.model_version)
+
+            # Import KaggleHub only when needed
+            import kagglehub
+
+            versioned_handle = (
+                f"{self.model_handle}/{self.model_version}"
+            )
+
+            self.adapter_path = Path(
+                kagglehub.model_download(versioned_handle)
+            )
+
+            print("Adapter source: KAGGLE")
+            print("Adapter downloaded:", self.adapter_path)
+
+        # ----------------------------------------------------
         # Verify adapter files
+        # ----------------------------------------------------
+
         adapter_config = (
             self.adapter_path / "adapter_config.json"
         )
@@ -160,7 +214,7 @@ class ModelEvaluator:
                 model_name=self.base_model_name,
                 max_seq_length=self.max_seq_length,
                 dtype=None,
-                load_in_4bit=True
+                load_in_4bit=EvaluationConfig.LOAD_IN_4BIT
             )
         )
 
@@ -178,7 +232,7 @@ class ModelEvaluator:
             is_trainable=False
         )
 
-        # Load the tokenizer saved with the adapter
+        # Load tokenizer saved with the adapter
         self.tokenizer = AutoTokenizer.from_pretrained(
             str(self.adapter_path)
         )
@@ -194,8 +248,11 @@ class ModelEvaluator:
         self.model.eval()
 
         print("\nLoRA model loaded successfully.")
-        print("Kaggle model version:", self.model_version)
 
+        if self.model_version:
+            print("Model version:", self.model_version)
+
+        print("Adapter path:", self.adapter_path)
         print("=" * 60)
 
     # --------------------------------------------------------
@@ -358,6 +415,7 @@ class ModelEvaluator:
             predictions.append(prediction)
 
         return predictions
+
 
 
 

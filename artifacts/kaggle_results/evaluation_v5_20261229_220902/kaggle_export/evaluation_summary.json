@@ -1,0 +1,21 @@
+{
+    "execution_type": "evaluation",
+    "model_version": "5",
+    "mlflow_run_id": "9c08660090474604833c9235e0f25457",
+    "test_examples": 50,
+    "metrics": {
+        "field_accuracy": 1.0,
+        "exact_match_accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "json_validity": 1.0,
+        "total_examples": 50,
+        "correct_examples": 50,
+        "valid_json_examples": 50
+    },
+    "files": {
+        "metrics": "metrics.json",
+        "predictions": "predictions.csv"
+    }
+}
