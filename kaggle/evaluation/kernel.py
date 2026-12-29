@@ -395,8 +395,8 @@ class KaggleEvaluationPipeline:
         else:
             item.unlink()
 
-    print("Cleanup completed.")
-    print("Preserved:", export_dir)
+     print("Cleanup completed.")
+     print("Preserved:", export_dir)
 
     # --------------------------------------------------------
     # MAIN PIPELINE
